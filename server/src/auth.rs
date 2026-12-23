@@ -1,0 +1,181 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use async_trait::async_trait;
+use axum::http::{header, HeaderMap};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// Claims extracted from a verified HS256 JWT.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JwtClaims {
+    pub sub: String,
+    pub exp: u64,
+    pub iat: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthError {
+    MissingToken,
+    InvalidToken,
+    ExpiredToken,
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingToken => write!(f, "missing bearer token"),
+            Self::InvalidToken => write!(f, "invalid token"),
+            Self::ExpiredToken => write!(f, "token expired"),
+        }
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+/// Verifies bearer or WebSocket query tokens into authenticated user IDs.
+#[async_trait]
+pub trait SessionAuth: Send + Sync {
+    async fn authenticate(&self, token: &str) -> Result<String, AuthError>;
+}
+
+/// Server-side connection and block policy enforced before relaying transfers.
+#[async_trait]
+pub trait ConnectionPolicy: Send + Sync {
+    async fn can_transfer(&self, sender_id: &str, recipient_id: &str) -> Result<bool, String>;
+}
+
+/// Permissive connection policy intended only for unit tests or local dev bootstrapping.
+#[derive(Debug, Default)]
+pub struct AllowAllConnections;
+
+#[async_trait]
+impl ConnectionPolicy for AllowAllConnections {
+    async fn can_transfer(&self, _sender_id: &str, _recipient_id: &str) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+/// HS256 JWT authenticator backed by `JWT_SECRET`.
+#[derive(Debug, Clone)]
+pub struct JwtSessionAuth {
+    secret: String,
+}
+
+impl JwtSessionAuth {
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self {
+            secret: secret.into(),
+        }
+    }
+}
+
+#[async_trait]
+impl SessionAuth for JwtSessionAuth {
+    async fn authenticate(&self, token: &str) -> Result<String, AuthError> {
+        if self.secret.is_empty() {
+            return Err(AuthError::InvalidToken);
+        }
+        if token.trim().is_empty() {
+            return Err(AuthError::MissingToken);
+        }
+        let claims = verify_hs256_jwt(token, &self.secret)?;
+        Ok(claims.sub)
+    }
+}
+
+/// Signs an HS256 JWT for a user ID with TTL in seconds.
+pub fn sign_hs256_jwt(user_id: &str, secret: &str, ttl_secs: u64) -> Result<String, AuthError> {
+    let now = unix_now_secs();
+    let header_json = serde_json::json!({ "alg": "HS256", "typ": "JWT" });
+    let claims = JwtClaims {
+        sub: user_id.to_string(),
+        iat: now,
+        exp: now.saturating_add(ttl_secs),
+    };
+
+    let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header_json).map_err(|_| AuthError::InvalidToken)?);
+    let claims_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).map_err(|_| AuthError::InvalidToken)?);
+    let signing_input = format!("{header_b64}.{claims_b64}");
+
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).map_err(|_| AuthError::InvalidToken)?;
+    mac.update(signing_input.as_bytes());
+    let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+
+    Ok(format!("{signing_input}.{sig_b64}"))
+}
+
+/// Verifies an HS256 JWT signature (constant-time) and expiration timestamp.
+pub fn verify_hs256_jwt(token: &str, secret: &str) -> Result<JwtClaims, AuthError> {
+    let mut parts = token.split('.');
+    let header_b64 = parts.next().ok_or(AuthError::InvalidToken)?;
+    let claims_b64 = parts.next().ok_or(AuthError::InvalidToken)?;
+    let sig_b64 = parts.next().ok_or(AuthError::InvalidToken)?;
+    if parts.next().is_some() {
+        return Err(AuthError::InvalidToken);
+    }
+
+    let signing_input = format!("{header_b64}.{claims_b64}");
+    let provided_sig = URL_SAFE_NO_PAD
+        .decode(sig_b64)
+        .map_err(|_| AuthError::InvalidToken)?;
+
+    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).map_err(|_| AuthError::InvalidToken)?;
+    mac.update(signing_input.as_bytes());
+    let expected_sig = mac.finalize().into_bytes();
+
+    if !constant_time_eq(&expected_sig, &provided_sig) {
+        return Err(AuthError::InvalidToken);
+    }
+
+    let header_bytes = URL_SAFE_NO_PAD
+        .decode(header_b64)
+        .map_err(|_| AuthError::InvalidToken)?;
+    let header_val: serde_json::Value =
+        serde_json::from_slice(&header_bytes).map_err(|_| AuthError::InvalidToken)?;
+    if header_val.get("alg").and_then(|v| v.as_str()) != Some("HS256") {
+        return Err(AuthError::InvalidToken);
+    }
+
+    let claims_bytes = URL_SAFE_NO_PAD
+        .decode(claims_b64)
+        .map_err(|_| AuthError::InvalidToken)?;
+    let claims: JwtClaims =
+        serde_json::from_slice(&claims_bytes).map_err(|_| AuthError::InvalidToken)?;
+
+    if claims.sub.trim().is_empty() {
+        return Err(AuthError::InvalidToken);
+    }
+    if unix_now_secs() >= claims.exp {
+        return Err(AuthError::ExpiredToken);
+    }
+
+    Ok(claims)
+}
+
+/// Extracts `Authorization: Bearer <token>` from HTTP request headers.
+pub fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    raw.strip_prefix("Bearer ").map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}

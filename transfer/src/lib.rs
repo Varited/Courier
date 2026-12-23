@@ -1,5 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+pub mod chunking;
+pub mod progress;
+pub mod protocol;
+pub mod session;
+
 /// Lifecycle state for a Courier file transfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +34,14 @@ impl TransferState {
                 Self::Transferring,
                 Self::Completed | Self::Cancelled | Self::Failed
             )
+        )
+    }
+
+    /// Returns true if no further state transitions are permitted.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            Self::Declined | Self::Completed | Self::Cancelled | Self::Failed | Self::Expired
         )
     }
 }
