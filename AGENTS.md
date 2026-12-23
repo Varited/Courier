@@ -46,9 +46,9 @@ To minimize merge conflicts and let everyone build in parallel, each team member
 
 ---
 
-## 3. Shared Contracts (Agree Before Coding)
+## 3. Shared Contracts (Locked in `docs/contracts.md`)
 
-Before writing feature code, lock down these 3 interfaces in a shared file (e.g. `docs/contracts.md` or `shared/`):
+All 3 cross-module interfaces live in [docs/contracts.md](./docs/contracts.md). Update it before changing any boundary:
 1. **Tauri IPC Contract** (Member 1 ↔ Member 2): Commands for window toggle, drag-drop payload, save path, notifications.
 2. **REST & WebSocket Schema** (Member 3 ↔ Member 2 & 4): Auth headers, connection endpoints, WS event types (`presence:update`, `transfer:request`, `transfer:response`, `rtc:signal`, `transfer:status`).
 3. **Transfer State Machine** (Member 2 ↔ Member 4): `pending | accepted | declined | transferring | completed | cancelled | failed | expired`.
@@ -57,7 +57,7 @@ Before writing feature code, lock down these 3 interfaces in a shared file (e.g.
 
 ## 4. Hackathon Build Order (MVP First)
 
-1. **Scaffold:** Tauri 2 + React + Axum + `docker-compose.yml` (Postgres, Redis, MinIO).
+1. **Scaffold (Done):** Tauri 2 + React + Axum + `transfer/` + `docs/contracts.md` + `server/Dockerfile` + `.env.example` (plus `docker-compose.yml` for local Postgres, Redis, MinIO).
 2. **Core Loop:** Floating pill UI + Auth + Exact-username connections + WS online status.
 3. **First Transfer:** Direct WebRTC DataChannel transfer with Accept / Decline / Progress / Cancel.
 4. **Resilience:** Relay fallback for restricted networks + 7-day encrypted S3 offline delivery.
@@ -86,4 +86,21 @@ To save AI credits and avoid context bloat:
   - `feat/backend-api` (Member 3)
   - `feat/transfer-engine` (Member 4)
 - **Root Assets:** Place the finalized app logo at `logo.png` in the project root.
-- avoid calling `@tauri-apps/api` directly inside components—wrap those calls in a single platform.ts helper with a browser fallback. That way, you don't have to build a separate "demo site" later; your app is the live link.
+- avoid calling `@tauri-apps/api` directly inside components—wrap those calls in a single `src/lib/platform.ts` helper with a browser fallback. That way, you don't have to build a separate "demo site" later; your app is the live link.
+
+---
+
+## 7. Cloud Free Tier & Verification Commands
+
+- **Cloud Free Tier Stack** (configured via [.env.example](./.env.example); never commit `.env` or secrets):
+  - **Backend:** Render / Koyeb via [server/Dockerfile](./server/Dockerfile)
+  - **PostgreSQL:** Neon (`DATABASE_URL`)
+  - **Redis:** Upstash (`REDIS_URL`)
+  - **S3 Offline Storage:** Backblaze B2 or Cloudflare R2 (`S3_*`, 7-day bucket lifecycle rule)
+  - **STUN / TURN:** Google STUN + Metered.ca free TURN (`STUN_URL`, `TURN_*`)
+  - **Email Verification:** Resend (`RESEND_API_KEY`, or `DEV_SKIP_EMAIL_VERIFY=true` during hackathon)
+- **Tests-First & Lane Commands:** Write/update tests before feature code and verify your lane before pushing:
+  - **Frontend (`src/`):** `npm test` and `npm run build`
+  - **Backend (`server/`):** `cargo test -p courier-server`
+  - **Transfer (`transfer/`):** `cargo test -p courier-transfer`
+  - **Tauri Shell (`src-tauri/`):** `cargo test -p courier` *(Note: on Windows, Rust/Tauri builds require MSVC `link.exe` from Visual Studio C++ Build Tools.)*
