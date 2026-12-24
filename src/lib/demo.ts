@@ -4,6 +4,8 @@ export interface ConnectionPerson {
   id: string;
   username: string;
   online: boolean;
+  /** Backend connection row id (live mode only) — used for remove/block. */
+  connectionId?: string;
 }
 
 export interface InboxItem {
@@ -25,12 +27,17 @@ export interface TransferItem {
   route: TransferRoute;
   bytesTransferred: number;
   path?: string;
+  /** Live transfers report real throughput; demo transfers estimate it. */
+  speedBps?: number;
+  etaSeconds?: number | null;
 }
 
 export interface SelectedFile {
   name: string;
   size: number;
   path?: string;
+  /** Real browser `File` backing this selection — required for live sends. */
+  file?: File;
 }
 
 export const DEMO_CONNECTIONS: ConnectionPerson[] = [

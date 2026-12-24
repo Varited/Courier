@@ -8,16 +8,26 @@ export interface LiveTransferHandle {
   dispose: () => void;
 }
 
+export interface LiveCredentials {
+  baseUrl: string;
+  userId: string;
+  authToken: string;
+}
+
 /**
- * Connects a live DirectTransferController when `VITE_SERVER_URL`,
- * `VITE_USER_ID`, and `VITE_JWT_TOKEN` are configured.
- * Returns `null` in demo/offline preview mode.
+ * Connects a live DirectTransferController.
+ *
+ * Credentials passed explicitly (from a signed-in session) win over the
+ * `VITE_SERVER_URL` / `VITE_USER_ID` / `VITE_JWT_TOKEN` env fallbacks.
+ * Returns `null` when no credentials are available (demo/offline preview mode).
  */
-export function createLiveTransferController(): LiveTransferHandle | null {
+export function createLiveTransferController(
+  credentials?: Partial<LiveCredentials>,
+): LiveTransferHandle | null {
   const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const baseUrl = env?.VITE_SERVER_URL;
-  const userId = env?.VITE_USER_ID;
-  const authToken = env?.VITE_JWT_TOKEN;
+  const baseUrl = credentials?.baseUrl ?? env?.VITE_SERVER_URL;
+  const userId = credentials?.userId ?? env?.VITE_USER_ID;
+  const authToken = credentials?.authToken ?? env?.VITE_JWT_TOKEN;
 
   if (!baseUrl || !userId || !authToken) {
     return null;

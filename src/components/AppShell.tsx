@@ -14,6 +14,7 @@ import {
   type HostPlatform,
 } from '../lib/platform';
 import { useCourierStore, type Screen } from '../state/courier-store';
+import { AuthOverlay } from './AuthOverlay';
 import { CourierMark } from './CourierMark';
 import { AuroraBackdrop } from './motion';
 import {
@@ -64,8 +65,34 @@ export function AppShell({
               <p className="text-[11px] text-[var(--text-muted)]">File transfer for people you know</p>
             </div>
           </div>
-          <div className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)]">
-            Preview data
+          <div className="flex items-center gap-2">
+            {store.authUser ? (
+              <>
+                <span className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)]">
+                  @{store.authUser.username}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void store.signOut()}
+                  className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)] transition hover:text-[var(--text)]"
+                >
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)]">
+                  Preview data
+                </span>
+                <button
+                  type="button"
+                  onClick={() => store.setShowAuth(true)}
+                  className="rounded-full bg-[var(--brass)] px-3 py-1 text-[11px] font-semibold text-[#1b140c] transition hover:opacity-90"
+                >
+                  Sign in
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -104,6 +131,7 @@ export function AppShell({
           </main>
         </div>
       </div>
+      {store.showAuth && <AuthOverlay />}
     </div>
   );
 }

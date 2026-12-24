@@ -71,7 +71,44 @@ export function HomeScreen() {
 
 export function ConnectionsScreen() {
   const store = useCourierStore();
-  const match = store.lookupConnection();
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const onFind = async () => {
+    setSentTo(null);
+    setActionError(null);
+    await store.runLookup();
+  };
+
+  const onSendRequest = async () => {
+    const query = store.usernameQuery.trim();
+    if (!query) return;
+    const error = await store.sendConnectionRequest(query);
+    setActionError(error);
+    if (!error) setSentTo(query);
+  };
+
+  const onAction = async (action: () => Promise<string | null | void>) => {
+    setActionError(null);
+    const error = await action();
+    if (error) setActionError(error);
+  };
+
+  const lookupResult = (() => {
+    if (store.usernameQuery.trim() === '') return 'Enter a full username to look someone up.';
+    switch (store.lookupState) {
+      case 'searching':
+        return 'Searching…';
+      case 'found':
+        return store.foundUser ? `Found exact match: ${store.foundUser.username}` : 'No exact match.';
+      case 'notfound':
+        return 'No exact match.';
+      case 'error':
+        return store.lookupError ?? 'Lookup failed.';
+      default:
+        return 'Press Find to look up the full username.';
+    }
+  })();
 
   return (
     <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
@@ -83,34 +120,120 @@ export function ConnectionsScreen() {
           <input
             value={store.usernameQuery}
             onChange={(event) => store.setUsernameQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void onFind();
+            }}
             placeholder="maya.chen"
             className="w-full bg-transparent text-sm outline-none"
           />
         </label>
+        <button
+          type="button"
+          onClick={() => void onFind()}
+          className="mt-3 w-full rounded-full border border-[var(--line)] px-4 py-2 text-sm transition hover:text-[var(--text)]"
+        >
+          Find
+        </button>
         <div className="mt-3 rounded-2xl border border-[var(--line)] px-3 py-3 text-sm">
-          {store.usernameQuery.trim() === ''
-            ? 'Enter a full username to look someone up.'
-            : match
-              ? `${match.username} is ${match.online ? 'online' : 'offline'}.`
-              : 'No exact match.'}
+          {lookupResult}
         </div>
+        {store.lookupState === 'found' && store.foundUser && (
+          <button
+            type="button"
+            onClick={() => void onSendRequest()}
+            className="mt-3 w-full rounded-full bg-[var(--mint)] px-4 py-2 text-sm font-semibold text-[#082019] transition hover:opacity-90"
+          >
+            Send request
+          </button>
+        )}
+        {sentTo && (
+          <p className="mt-3 text-xs text-[var(--mint)]">Request sent to {sentTo}.</p>
+        )}
+        {actionError && (
+          <p role="alert" className="mt-3 text-xs text-red-300">
+            {actionError}
+          </p>
+        )}
       </SpotlightCard>
-      <SpotlightCard className="p-5">
-        <h3 className="text-sm font-medium">Your connections</h3>
-        <div className="mt-3 space-y-2">
-          {store.connections.map((person) => (
-            <div key={person.id} className="flex items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3">
-              <div>
-                <p className="text-sm">{person.username}</p>
-                <p className="text-xs text-[var(--text-muted)]">{person.online ? 'Available' : 'Offline'}</p>
-              </div>
-              <button type="button" className="text-xs text-[var(--text-muted)]">
-                Remove
-              </button>
+
+      <div className="space-y-4">
+        {store.pendingRequests.length > 0 && (
+          <SpotlightCard className="p-5">
+            <h3 className="text-sm font-medium">Pending requests</h3>
+            <div className="mt-3 space-y-2">
+              {store.pendingRequests.map((request) => (
+                <div
+                  key={request.id}
+                  className="flex items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3"
+                >
+                  <div>
+                    <p className="text-sm">{request.peerUsername}</p>
+                    <p className="text-xs text-[var(--text-muted)]">
+                      {request.direction === 'incoming' ? 'Wants to connect' : 'Requested · waiting'}
+                    </p>
+                  </div>
+                  {request.direction === 'incoming' && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="rounded-full border border-[var(--line)] px-3 py-1.5 text-xs"
+                        onClick={() => void onAction(() => store.respondToConnection(request.id, false))}
+                      >
+                        Decline
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded-full bg-[var(--mint)] px-3 py-1.5 text-xs font-semibold text-[#082019]"
+                        onClick={() => void onAction(() => store.respondToConnection(request.id, true))}
+                      >
+                        Accept
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </SpotlightCard>
+          </SpotlightCard>
+        )}
+
+        <SpotlightCard className="p-5">
+          <h3 className="text-sm font-medium">Your connections</h3>
+          <div className="mt-3 space-y-2">
+            {store.connections.length === 0 && (
+              <p className="text-sm text-[var(--text-muted)]">No connections yet.</p>
+            )}
+            {store.connections.map((person) => (
+              <div key={person.id} className="flex items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3">
+                <div>
+                  <p className="text-sm">{person.username}</p>
+                  <p className="text-xs text-[var(--text-muted)]">{person.online ? 'Available' : 'Offline'}</p>
+                </div>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--text-muted)] transition hover:text-[var(--text)]"
+                    onClick={() => void onAction(() => store.removeConnection(person))}
+                  >
+                    Remove
+                  </button>
+                  <button
+                    type="button"
+                    className="text-xs text-[var(--text-muted)] transition hover:text-red-300"
+                    onClick={() => void onAction(() => store.blockConnection(person))}
+                  >
+                    Block
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+          {actionError && (
+            <p role="alert" className="mt-3 text-xs text-red-300">
+              {actionError}
+            </p>
+          )}
+        </SpotlightCard>
+      </div>
     </div>
   );
 }
