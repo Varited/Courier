@@ -44,8 +44,8 @@ class FakeWebSocket {
 
 describe('WebSocketSignalingClient', () => {
   it('builds ws/wss signaling URL with encoded JWT token query param', () => {
-    expect(buildSignalingWsUrl('https://courier.koyeb.app', 'a.b.c')).toBe(
-      'wss://courier.koyeb.app/ws?token=a.b.c',
+    expect(buildSignalingWsUrl('https://courier.onrender.com', 'a.b.c')).toBe(
+      'wss://courier.onrender.com/ws?token=a.b.c',
     );
     expect(buildSignalingWsUrl('http://localhost:8080/', 'tok+1')).toBe(
       'ws://localhost:8080/ws?token=tok%2B1',
@@ -55,7 +55,7 @@ describe('WebSocketSignalingClient', () => {
   it('queues outbound messages until connected and dispatches Offer/Answer/ICE/Accept/Decline/Cancel', async () => {
     FakeWebSocket.instances = [];
     const client = new WebSocketSignalingClient({
-      baseUrl: 'https://courier.koyeb.app',
+      baseUrl: 'https://courier.onrender.com',
       authToken: 'jwt-123',
       webSocketFactory: (url) => new FakeWebSocket(url) as unknown as WebSocket,
     });
@@ -65,7 +65,7 @@ describe('WebSocketSignalingClient', () => {
 
     const connectPromise = client.connect();
     const ws = FakeWebSocket.instances[0];
-    expect(ws.url).toBe('wss://courier.koyeb.app/ws?token=jwt-123');
+    expect(ws.url).toBe('wss://courier.onrender.com/ws?token=jwt-123');
 
     client.send({
       event: 'transfer:request',

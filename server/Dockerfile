@@ -1,10 +1,14 @@
 # Build context: repository root (docker build -f server/Dockerfile .)
+<<<<<<< HEAD
 FROM rust:1.92-slim AS builder
+=======
+FROM rust:slim-bookworm AS builder
+>>>>>>> origin/main
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml ./
+COPY Cargo.toml Cargo.lock ./
 COPY server ./server
 COPY transfer ./transfer
 COPY src-tauri/Cargo.toml ./src-tauri/Cargo.toml

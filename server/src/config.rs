@@ -11,12 +11,13 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    /// Reads configuration strictly from `.env.example` environment variable names.
+    /// Reads configuration strictly from `.env.example` environment variable names,
+    /// falling back from `SERVER_PORT` to `PORT` (injected automatically by Render).
     pub fn from_env() -> Self {
-        let server_port = std::env::var("SERVER_PORT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8080);
+        let server_port = resolve_port(
+            std::env::var("SERVER_PORT").ok().as_deref(),
+            std::env::var("PORT").ok().as_deref(),
+        );
 
         Self {
             server_port,
@@ -31,6 +32,20 @@ impl ServerConfig {
             },
         }
     }
+}
+
+/// Resolves the HTTP listen port: `SERVER_PORT` > `PORT` > `8080`.
+pub fn resolve_port(server_port: Option<&str>, port: Option<&str>) -> u16 {
+    parse_port(server_port)
+        .or_else(|| parse_port(port))
+        .unwrap_or(8080)
+}
+
+fn parse_port(raw: Option<&str>) -> Option<u16> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|p| *p > 0)
 }
 
 fn non_empty_env(name: &str) -> Option<String> {
