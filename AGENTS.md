@@ -93,7 +93,7 @@ To save AI credits and avoid context bloat:
 ## 7. Cloud Free Tier & Verification Commands
 
 - **Cloud Free Tier Stack** (configured via [.env.example](./.env.example); never commit `.env` or secrets):
-  - **Backend:** Render / Koyeb via [server/Dockerfile](./server/Dockerfile)
+  - **Backend:** Render via [server/Dockerfile](./server/Dockerfile)
   - **PostgreSQL:** Neon (`DATABASE_URL`)
   - **Redis:** Upstash (`REDIS_URL`)
   - **S3 Offline Storage:** Backblaze B2 or Cloudflare R2 (`S3_*`, 7-day bucket lifecycle rule)
