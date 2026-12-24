@@ -1,4 +1,4 @@
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -15,7 +15,6 @@ import {
 } from '../lib/platform';
 import { useCourierStore, type Screen } from '../state/courier-store';
 import { CourierMark } from './CourierMark';
-import { AuroraBackdrop } from './motion';
 import {
   ConnectionsScreen,
   HomeScreen,
@@ -40,6 +39,7 @@ export function AppShell({
   nativeTitlebar?: boolean;
 }) {
   const store = useCourierStore();
+  const reduceMotion = useReducedMotion();
   const [platform, setPlatform] = useState<HostPlatform>(() => detectBrowserPlatform());
 
   useEffect(() => {
@@ -47,8 +47,7 @@ export function AppShell({
   }, []);
 
   return (
-    <div className={`relative overflow-hidden ${compact ? 'h-full rounded-[28px]' : 'min-h-screen'} bg-[var(--bg)] text-[var(--text)]`}>
-      <AuroraBackdrop />
+    <div className={`app-shell relative overflow-hidden ${compact ? 'h-full rounded-[28px]' : 'min-h-screen'} text-[var(--text)]`}>
       <div className={`relative flex h-full flex-col ${compact ? 'min-h-0' : 'min-h-screen'}`}>
         <header
           className="flex items-center justify-between px-6 pb-3 pt-5"
@@ -74,33 +73,45 @@ export function AppShell({
             {NAV.map(({ screen, icon: Icon }) => {
               const active = store.screen === screen;
               return (
-                <button
+                <motion.button
                   key={screen}
                   type="button"
                   onClick={() => store.setScreen(screen)}
-                  className={`relative flex items-center gap-2 rounded-2xl px-3 py-2 text-sm ${
-                    active ? 'text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
+                  whileHover={reduceMotion ? undefined : { x: 3 }}
+                  whileTap={reduceMotion ? undefined : { scale: 0.97 }}
+                  className={`nav-item relative flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm ${
+                    active ? 'is-active' : 'text-[var(--text-muted)]'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="nav-pill"
-                      className="absolute inset-0 rounded-2xl bg-white/8"
-                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                      className="absolute inset-y-1 left-1 w-0.5 rounded-full bg-[var(--mint)]"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
                     />
                   )}
                   <Icon size={16} className="relative" />
                   <span className="relative">{screen}</span>
-                </button>
+                </motion.button>
               );
             })}
           </nav>
           <main className={`min-w-0 flex-1 overflow-auto px-4 pr-6 ${compact ? 'pb-28' : 'pb-6'}`}>
-            {store.screen === 'Home' && <HomeScreen />}
-            {store.screen === 'Connections' && <ConnectionsScreen />}
-            {store.screen === 'Inbox' && <InboxScreen />}
-            {store.screen === 'Transfers' && <TransfersScreen />}
-            {store.screen === 'Settings' && <SettingsScreen />}
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={store.screen}
+                initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+              >
+                {store.screen === 'Home' && <HomeScreen />}
+                {store.screen === 'Connections' && <ConnectionsScreen />}
+                {store.screen === 'Inbox' && <InboxScreen />}
+                {store.screen === 'Transfers' && <TransfersScreen />}
+                {store.screen === 'Settings' && <SettingsScreen />}
+              </motion.div>
+            </AnimatePresence>
           </main>
         </div>
       </div>

@@ -17,6 +17,7 @@ import {
   type SelectedFile,
   type TransferItem,
 } from '../lib/demo';
+import { playSound, setSoundEnabled } from '../lib/sound';
 import { canTransition } from '../lib/transfer/stateMachine';
 import { createLiveTransferController, type LiveTransferHandle } from '../lib/transfer/live';
 
@@ -50,6 +51,8 @@ interface CourierStoreValue {
   setTheme: (theme: ThemePreference) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (enabled: boolean) => void;
+  soundsEnabled: boolean;
+  setSoundsEnabled: (enabled: boolean) => void;
   usernameQuery: string;
   setUsernameQuery: (value: string) => void;
   dropFile: (file: SelectedFile) => void;
@@ -73,8 +76,8 @@ function applyResolvedTheme(theme: ThemePreference) {
 }
 
 export function CourierProvider({ children }: { children: ReactNode }) {
-  const [screen, setScreen] = useState<Screen>('Home');
-  const [pillMode, setPillMode] = useState<PillMode>('idle');
+  const [screen, setScreenState] = useState<Screen>('Home');
+  const [pillMode, setPillModeState] = useState<PillMode>('idle');
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [recipient, setRecipient] = useState<string | null>(null);
@@ -82,11 +85,13 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [inbox, setInbox] = useState(DEMO_INBOX);
   const [transfers, setTransfers] = useState(DEMO_TRANSFERS);
   const [incoming, setIncoming] = useState<InboxItem | null>(null);
-  const [theme, setThemeState] = useState<ThemePreference>('system');
+  const [theme, setThemeState] = useState<ThemePreference>('dark');
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [soundsEnabled, setSoundsEnabledState] = useState(true);
   const [usernameQuery, setUsernameQuery] = useState('');
   const timerRef = useRef<number | null>(null);
   const liveRef = useRef<LiveTransferHandle | null>(null);
+  const pillModeRef = useRef<PillMode>('idle');
 
   useEffect(() => {
     const handle = createLiveTransferController();
@@ -130,8 +135,20 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   );
 
   const setTheme = useCallback((next: ThemePreference) => {
+    playSound('click');
     setThemeState(next);
     applyResolvedTheme(next);
+  }, []);
+
+  const setSoundsEnabled = useCallback((next: boolean) => {
+    setSoundEnabled(next);
+    setSoundsEnabledState(next);
+    if (next) playSound('click');
+  }, []);
+
+  const setScreen = useCallback((next: Screen) => {
+    playSound('click');
+    setScreenState(next);
   }, []);
 
   useEffect(() => {
@@ -151,18 +168,38 @@ export function CourierProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => stopTicker, [stopTicker]);
 
+  useEffect(() => {
+    pillModeRef.current = pillMode;
+  }, [pillMode]);
+
+  useEffect(() => {
+    if (pillMode !== 'idle' || !selectedFile) return;
+    const timer = window.setTimeout(() => setSelectedFile(null), 180);
+    return () => window.clearTimeout(timer);
+  }, [pillMode, selectedFile]);
+
+  const setPillMode = useCallback((next: PillMode) => {
+    const current = pillModeRef.current;
+    if (current === next) return;
+    if (next === 'idle') playSound('close');
+    else if (current === 'idle') playSound('open');
+    else if (next === 'incoming') playSound('accept');
+    pillModeRef.current = next;
+    setPillModeState(next);
+  }, []);
+
   const dropFile = useCallback((file: SelectedFile) => {
+    playSound('drop');
     setSelectedFile(file);
     setRecipient(null);
     setDragActive(false);
-    setPillMode('compose');
+    setPillModeState('compose');
   }, []);
 
   const clearFile = useCallback(() => {
-    setSelectedFile(null);
     setRecipient(null);
     setPillMode(incoming ? 'incoming' : 'idle');
-  }, [incoming]);
+  }, [incoming, setPillMode]);
 
   const startSend = useCallback(() => {
     if (!selectedFile || !recipient) return;
@@ -181,7 +218,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     if (!canTransition('pending', 'accepted')) return;
 
     setTransfers((current) => [transfer, ...current]);
-    setPillMode('transferring');
+    playSound('send');
+    setPillModeState('transferring');
 
     stopTicker();
     timerRef.current = window.setInterval(() => {
@@ -191,7 +229,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
           const nextBytes = Math.min(item.fileSize, item.bytesTransferred + Math.max(item.fileSize / 18, 180_000));
           if (nextBytes >= item.fileSize) {
             stopTicker();
-            setPillMode('delivered');
+            playSound('done');
+            setPillModeState('delivered');
             setSelectedFile(null);
             return { ...item, bytesTransferred: item.fileSize, state: 'completed' };
           }
@@ -216,7 +255,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     );
     setSelectedFile(null);
     setRecipient(null);
-    setPillMode(incoming ? 'incoming' : 'idle');
+    playSound('close');
+    setPillModeState(incoming ? 'incoming' : 'idle');
   }, [incoming, stopTicker]);
 
   const acceptIncoming = useCallback((item?: InboxItem) => {
@@ -236,7 +276,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       path: `/Users/demo/Downloads/${accepted.fileName}`,
     };
     setTransfers((current) => [transfer, ...current]);
-    setPillMode('transferring');
+    playSound('accept');
+    setPillModeState('transferring');
     stopTicker();
     timerRef.current = window.setInterval(() => {
       setTransfers((current) =>
@@ -245,7 +286,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
           const nextBytes = Math.min(item.fileSize, item.bytesTransferred + item.fileSize / 16);
           if (nextBytes >= item.fileSize) {
             stopTicker();
-            setPillMode('delivered');
+            playSound('done');
+            setPillModeState('delivered');
             return { ...item, bytesTransferred: item.fileSize, state: 'completed' };
           }
           return { ...item, bytesTransferred: nextBytes };
@@ -259,7 +301,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     if (!declined) return;
     setInbox((current) => current.filter((entry) => entry.id !== declined.id));
     setIncoming((current) => (current?.id === declined.id ? null : current));
-    setPillMode('idle');
+    playSound('decline');
+    setPillModeState('idle');
   }, [incoming]);
 
   const simulateIncoming = useCallback(() => {
@@ -273,7 +316,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     };
     setIncoming(next);
     setInbox((current) => [next, ...current]);
-    setPillMode('incoming');
+    playSound('open');
+    setPillModeState('incoming');
   }, []);
 
   const lookupConnection = useCallback(() => {
@@ -301,6 +345,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setTheme,
       notificationsEnabled,
       setNotificationsEnabled,
+      soundsEnabled,
+      setSoundsEnabled,
       usernameQuery,
       setUsernameQuery,
       dropFile,
@@ -326,6 +372,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       theme,
       setTheme,
       notificationsEnabled,
+      soundsEnabled,
+      setSoundsEnabled,
       usernameQuery,
       dropFile,
       clearFile,

@@ -139,7 +139,7 @@ export function InboxScreen() {
               </button>
               <button
                 type="button"
-                className="rounded-full bg-[var(--mint)] px-3 py-1.5 text-xs font-semibold text-[#082019]"
+                className="rounded-full bg-[var(--mint)] px-3 py-1.5 text-xs font-semibold text-[#062016]"
                 onClick={() => store.acceptIncoming(item)}
               >
                 Accept
@@ -202,7 +202,7 @@ export function SettingsScreen() {
               type="button"
               onClick={() => store.setTheme(theme)}
               className={`rounded-full px-3 py-1.5 text-xs capitalize ${
-                store.theme === theme ? 'bg-[var(--brass)] text-[#1b140c]' : 'border border-[var(--line)]'
+                store.theme === theme ? 'bg-[var(--brass)] text-[#062016]' : 'border border-[var(--line)]'
               }`}
             >
               {theme}
@@ -215,12 +215,20 @@ export function SettingsScreen() {
           <Shield size={16} />
           <h2 className="text-lg font-semibold">{platformDeviceLabel(platform)}</h2>
         </div>
-        <label className="mt-4 flex items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3 text-sm">
+        <label className="mt-4 flex cursor-pointer items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3 text-sm">
           Notifications
           <input
             type="checkbox"
             checked={store.notificationsEnabled}
             onChange={(event) => store.setNotificationsEnabled(event.target.checked)}
+          />
+        </label>
+        <label className="mt-3 flex cursor-pointer items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3 text-sm">
+          Sound effects
+          <input
+            type="checkbox"
+            checked={store.soundsEnabled}
+            onChange={(event) => store.setSoundsEnabled(event.target.checked)}
           />
         </label>
         <p className="mt-3 text-xs text-[var(--text-muted)]">

@@ -33,6 +33,25 @@ describe('Courier App scaffold', () => {
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: /Connections/i }));
-    expect(screen.getByText('Find by exact username')).toBeInTheDocument();
+    expect(await screen.findByText('Find by exact username')).toBeInTheDocument();
+  });
+
+  it('opens on the dark theme', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: /Settings/i }));
+    const dark = await screen.findByRole('button', { name: /^Dark$/i });
+    expect(dark.className).toContain('bg-[var(--brass)]');
+    expect(document.documentElement.classList.contains('theme-light')).toBe(false);
+  });
+
+  it('lets sound effects be turned off in Settings', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: /Settings/i }));
+    const toggle = await screen.findByRole('checkbox', { name: /Sound effects/i });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
   });
 });

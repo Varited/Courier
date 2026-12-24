@@ -90,13 +90,15 @@ fn resize_pill(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
         .ok_or_else(|| "pill window is missing".to_string())?;
     let old_position = pill.outer_position().map_err(|err| err.to_string())?;
     let old_size = pill.outer_size().map_err(|err| err.to_string())?;
-    pill.set_size(tauri::LogicalSize::new(width.max(240.0), height.max(64.0)))
+    let next_height = height.max(64.0);
+    pill.set_size(tauri::LogicalSize::new(width.max(240.0), next_height))
         .map_err(|err| err.to_string())?;
+    apply_pill_glass(&pill, next_height);
     let new_size = pill.outer_size().map_err(|err| err.to_string())?;
-    // Keep the pill's bottom-right corner planted so expanding grows upward.
+    // Keep the right edge planted. Grow downward near the top of the screen and upward near the bottom.
     let next = PillPosition {
         x: old_position.x as f64 + old_size.width as f64 - new_size.width as f64,
-        y: old_position.y as f64 + old_size.height as f64 - new_size.height as f64,
+        y: anchored_pill_y(&pill, old_position.y as f64, old_size.height as f64, new_size.height as f64)?,
     };
     let clamped = clamp_to_monitor(&pill, next)?;
     pill.set_position(PhysicalPosition::new(clamped.x, clamped.y))
@@ -217,12 +219,109 @@ fn default_pill_position(window: &WebviewWindow) -> Result<PillPosition, String>
     })
 }
 
+fn apply_main_glass(window: &WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+        let _ = window.set_effects(
+            EffectsBuilder::new()
+                .effects([Effect::LiquidGlassRegular, Effect::Sidebar])
+                .state(EffectState::Active)
+                .radius(12.0)
+                .build(),
+        );
+        clip_macos_window(window, 12.0);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window.set_background_color(Some(tauri::window::Color(18, 18, 18, 255)));
+    }
+}
+
+fn apply_pill_glass(window: &WebviewWindow, height: f64) {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+        let radius = if height < 110.0 { height / 2.0 } else { 28.0 };
+        let _ = window.set_effects(
+            EffectsBuilder::new()
+                .effects([Effect::LiquidGlassRegular, Effect::HudWindow])
+                .state(EffectState::Active)
+                .radius(radius)
+                .build(),
+        );
+        clip_macos_window(window, radius);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, height);
+    }
+}
+
+fn anchored_pill_y(
+    window: &WebviewWindow,
+    old_y: f64,
+    old_height: f64,
+    new_height: f64,
+) -> Result<f64, String> {
+    let monitor = window
+        .current_monitor()
+        .map_err(|err| err.to_string())?
+        .or(window.primary_monitor().map_err(|err| err.to_string())?);
+    let Some(monitor) = monitor else {
+        return Ok(old_y + old_height - new_height);
+    };
+    Ok(anchored_y(
+        old_y,
+        old_height,
+        new_height,
+        monitor.position().y as f64,
+        monitor.size().height as f64,
+    ))
+}
+
+fn anchored_y(old_y: f64, old_height: f64, new_height: f64, monitor_top: f64, monitor_height: f64) -> f64 {
+    let monitor_mid = monitor_top + monitor_height / 2.0;
+    // Use the planted edge, not the current midpoint. Expanding changes the midpoint,
+    // which would otherwise make collapse land somewhere else.
+    if old_y + old_height > monitor_mid {
+        old_y + old_height - new_height
+    } else {
+        old_y
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn clip_macos_window(window: &WebviewWindow, radius: f64) {
+    let window = window.clone();
+    let _ = window.clone().run_on_main_thread(move || {
+        let Ok(ns_window) = window.ns_window() else {
+            return;
+        };
+        unsafe {
+            let ns_window = &*(ns_window as *const objc2_app_kit::NSWindow);
+            ns_window.setOpaque(false);
+            ns_window.setBackgroundColor(Some(&objc2_app_kit::NSColor::clearColor()));
+            ns_window.setHasShadow(false);
+            if let Some(view) = ns_window.contentView() {
+                view.setWantsLayer(true);
+                if let Some(layer) = view.layer() {
+                    layer.setCornerRadius(radius);
+                    layer.setMasksToBounds(true);
+                }
+            }
+        }
+    });
+}
+
 fn prepare_pill_window(app: &AppHandle) -> Result<(), String> {
     let pill = app
         .get_webview_window("pill")
         .ok_or_else(|| "pill window is missing".to_string())?;
 
     let _ = pill.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+    apply_pill_glass(&pill, 76.0);
 
     let restored = load_pill_position(app)
         .or_else(|| default_pill_position(&pill).ok())
@@ -263,7 +362,7 @@ pub fn run() {
         .setup(|app| {
             prepare_pill_window(app.handle())?;
             if let Some(main) = app.get_webview_window("main") {
-                let _ = main.set_background_color(Some(tauri::window::Color(7, 8, 12, 255)));
+                apply_main_glass(&main);
             }
             let _ = app.emit("courier:ready", ());
             Ok(())
@@ -293,6 +392,22 @@ mod tests {
     fn pill_position_clamps_to_screen_bounds() {
         let pos = PillPosition { x: -40.0, y: 2000.0 }.clamped(1920.0, 1080.0);
         assert_eq!(pos, PillPosition { x: 0.0, y: 1080.0 });
+    }
+
+    #[test]
+    fn pill_resize_keeps_the_bottom_edge_when_the_pill_sits_low() {
+        let expanded = anchored_y(428.0, 64.0, 322.0, 0.0, 800.0);
+        assert_eq!(expanded, 170.0);
+        let collapsed = anchored_y(expanded, 322.0, 64.0, 0.0, 800.0);
+        assert_eq!(collapsed, 428.0);
+    }
+
+    #[test]
+    fn pill_resize_keeps_the_top_edge_when_the_pill_sits_high() {
+        let expanded = anchored_y(54.0, 64.0, 322.0, 0.0, 800.0);
+        assert_eq!(expanded, 54.0);
+        let collapsed = anchored_y(expanded, 322.0, 64.0, 0.0, 800.0);
+        assert_eq!(collapsed, 54.0);
     }
 
     #[test]

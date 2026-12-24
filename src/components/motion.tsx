@@ -2,12 +2,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import type { ReactNode } from 'react';
 
 export function AuroraBackdrop() {
-  return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      <div className="aurora-layer" />
-      <div className="grain" />
-    </div>
-  );
+  return null;
 }
 
 export function SpotlightCard({
@@ -17,7 +12,16 @@ export function SpotlightCard({
   children: ReactNode;
   className?: string;
 }) {
-  return <div className={`relative overflow-hidden rounded-3xl glass ${className}`}>{children}</div>;
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.div
+      className={`relative overflow-hidden rounded-2xl glass ${className}`}
+      whileHover={reduceMotion ? undefined : { y: -2 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+    >
+      {children}
+    </motion.div>
+  );
 }
 
 export function FadeIn({
@@ -33,7 +37,7 @@ export function FadeIn({
   return (
     <motion.div
       className={className}
-      initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+      initial={reduceMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, delay, ease: [0.22, 1, 0.36, 1] }}
     >

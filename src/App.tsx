@@ -6,8 +6,8 @@ import { CourierProvider } from './state/courier-store';
 
 function BrowserPreview() {
   return (
-    <div className="relative h-screen overflow-hidden bg-[#05060a] text-[var(--text)]">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(228,176,106,0.12),_transparent_32%),radial-gradient(circle_at_80%_20%,_rgba(121,224,194,0.1),_transparent_28%)]" />
+    <div className="relative h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(62,207,142,0.12),_transparent_34%),radial-gradient(circle_at_80%_10%,_rgba(255,255,255,0.06),_transparent_28%)]" />
       <div className="relative mx-auto flex h-screen max-w-[1280px] flex-col px-4 py-4">
         <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
           <span>Courier web preview · drag a file onto the pill</span>
@@ -33,12 +33,13 @@ function ShellRouter() {
     void getShellWindow().then((next) => {
       setShell(next);
       document.documentElement.classList.toggle('shell-pill', next === 'pill');
+      document.documentElement.classList.toggle('shell-main', next === 'main');
     });
   }, []);
 
   if (shell === 'pill') {
     return (
-      <div className="flex h-screen items-start justify-center bg-transparent p-2">
+      <div className="flex h-screen items-start justify-center bg-transparent">
         <FloatingPill framed />
       </div>
     );
