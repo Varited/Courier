@@ -18,6 +18,7 @@ import {
   type TransferItem,
 } from '../lib/demo';
 import { canTransition } from '../lib/transfer/stateMachine';
+import { createLiveTransferController, type LiveTransferHandle } from '../lib/transfer/live';
 
 export type Screen = 'Home' | 'Connections' | 'Inbox' | 'Transfers' | 'Settings';
 export type PillMode =
@@ -85,6 +86,43 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const [usernameQuery, setUsernameQuery] = useState('');
   const timerRef = useRef<number | null>(null);
+  const liveRef = useRef<LiveTransferHandle | null>(null);
+
+  useEffect(() => {
+    const handle = createLiveTransferController();
+    if (!handle) return undefined;
+    liveRef.current = handle;
+
+    const unsubProgress = handle.controller.on('progress', (snap) => {
+      setTransfers((current) =>
+        current.map((item) =>
+          item.id === snap.transferId
+            ? { ...item, bytesTransferred: snap.bytesTransferred, state: 'transferring' }
+            : item,
+        ),
+      );
+    });
+
+    const unsubState = handle.controller.on('state', (snap) => {
+      if (snap.state === 'completed') {
+        setTransfers((current) =>
+          current.map((item) =>
+            item.id === snap.transferId
+              ? { ...item, bytesTransferred: item.fileSize, state: 'completed' }
+              : item,
+          ),
+        );
+        setPillMode('delivered');
+      }
+    });
+
+    return () => {
+      unsubProgress();
+      unsubState();
+      handle.dispose();
+      liveRef.current = null;
+    };
+  }, []);
 
   const activeTransfer = useMemo(
     () => transfers.find((item) => item.state === 'transferring' || item.state === 'accepted') ?? null,
