@@ -63,8 +63,8 @@ jobs:
           name: courier-windows
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/msi/*.msi
-            src-tauri/target/release/bundle/nsis/*setup*.exe
+            target/release/bundle/msi/*.msi
+            target/release/bundle/nsis/*setup*.exe
 
       - name: Upload macOS installers
         if: runner.os == 'macOS'
@@ -73,8 +73,8 @@ jobs:
           name: courier-macos
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/dmg/*.dmg
-            src-tauri/target/release/bundle/macos/*.app.tar.gz
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/macos/*.app.tar.gz
 
       - name: Upload Linux installers
         if: runner.os == 'Linux'
@@ -83,8 +83,8 @@ jobs:
           name: courier-linux
           if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
 
   release:
     name: Create GitHub Release
