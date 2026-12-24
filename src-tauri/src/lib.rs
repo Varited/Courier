@@ -45,6 +45,11 @@ fn get_app_info() -> AppInfo {
 }
 
 #[tauri::command]
+fn get_platform() -> String {
+    std::env::consts::OS.to_string()
+}
+
+#[tauri::command]
 fn toggle_main_window(app: AppHandle) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
@@ -118,8 +123,9 @@ fn open_file_location(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
+        let normalized = path.replace('/', "\\");
         std::process::Command::new("explorer")
-            .args(["/select,", &path])
+            .arg(format!("/select,{normalized}"))
             .spawn()
             .map_err(|err| err.to_string())?;
         return Ok(());
@@ -246,6 +252,7 @@ pub fn run() {
         .manage(PillPositionState::default())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            get_platform,
             toggle_main_window,
             get_pill_position,
             set_pill_position,
@@ -274,6 +281,12 @@ mod tests {
         let info = get_app_info();
         assert_eq!(info.name, "Courier");
         assert!(!info.version.is_empty());
+    }
+
+    #[test]
+    fn get_platform_returns_a_desktop_os() {
+        let platform = get_platform();
+        assert!(matches!(platform.as_str(), "macos" | "windows" | "linux"));
     }
 
     #[test]

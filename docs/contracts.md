@@ -9,6 +9,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | Command | Args | Returns | Owner |
 |---|---|---|---|
 | `get_app_info` | — | `{ name: string; version: string }` | Member 1 |
+| `get_platform` | — | `"macos" \| "windows" \| "linux"` | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
 | `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |

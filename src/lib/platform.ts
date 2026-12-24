@@ -17,6 +17,7 @@ export interface FileMeta {
 }
 
 export type ShellWindow = 'browser' | 'pill' | 'main';
+export type HostPlatform = 'macos' | 'windows' | 'linux' | 'browser';
 
 export interface DroppedFile {
   name: string;
@@ -39,6 +40,32 @@ export async function getAppInfo(): Promise<AppInfo> {
     return invoke<AppInfo>('get_app_info');
   }
   return { name: 'Courier', version: '0.1.0' };
+}
+
+export function detectBrowserPlatform(): HostPlatform {
+  if (typeof navigator === 'undefined') return 'browser';
+  const value = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  if (value.includes('mac')) return 'macos';
+  if (value.includes('win')) return 'windows';
+  if (value.includes('linux')) return 'linux';
+  return 'browser';
+}
+
+export async function getHostPlatform(): Promise<HostPlatform> {
+  if (isTauriRuntime()) {
+    const platform = await invoke<string>('get_platform');
+    if (platform === 'macos' || platform === 'windows' || platform === 'linux') {
+      return platform;
+    }
+  }
+  return detectBrowserPlatform();
+}
+
+export function platformDeviceLabel(platform: HostPlatform): string {
+  if (platform === 'macos') return 'This Mac';
+  if (platform === 'windows') return 'This PC';
+  if (platform === 'linux') return 'This Linux device';
+  return 'This device';
 }
 
 export async function getShellWindow(): Promise<ShellWindow> {

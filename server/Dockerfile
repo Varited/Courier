@@ -1,5 +1,5 @@
 # Build context: repository root (docker build -f server/Dockerfile .)
-FROM rust:1.86-slim AS builder
+FROM rust:1.92-slim AS builder
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
@@ -12,6 +12,9 @@ COPY src-tauri/src/lib.rs ./src-tauri/src/lib.rs
 COPY src-tauri/src/main.rs ./src-tauri/src/main.rs
 COPY src-tauri/build.rs ./src-tauri/build.rs
 COPY src-tauri/tauri.conf.json ./src-tauri/tauri.conf.json
+COPY src-tauri/tauri.macos.conf.json ./src-tauri/tauri.macos.conf.json
+COPY src-tauri/tauri.windows.conf.json ./src-tauri/tauri.windows.conf.json
+COPY src-tauri/tauri.linux.conf.json ./src-tauri/tauri.linux.conf.json
 
 RUN cargo build --release -p courier-server
 

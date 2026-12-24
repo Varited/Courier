@@ -11,7 +11,7 @@ function BrowserPreview() {
       <div className="relative mx-auto flex h-screen max-w-[1280px] flex-col px-4 py-4">
         <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
           <span>Courier web preview · drag a file onto the pill</span>
-          <span>macOS shell ready</span>
+          <span>Windows, macOS, and Linux ready</span>
         </div>
         <div className="relative min-h-0 flex-1 overflow-hidden rounded-[32px] border border-white/10 shadow-[0_40px_120px_rgba(0,0,0,0.45)]">
           <AppShell compact />

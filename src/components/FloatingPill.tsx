@@ -153,7 +153,7 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
               <span className="block truncate text-[11px] text-[var(--text-muted)]">
                 {mode === 'idle'
                   ? `${onlineCount} online · drop a file`
-                  : 'Courier is ready on this Mac'}
+                  : 'Courier is ready'}
               </span>
             </span>
           </button>

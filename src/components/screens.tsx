@@ -1,6 +1,13 @@
+import { useEffect, useState } from 'react';
 import { Search, Shield, Wifi } from 'lucide-react';
 import { formatBytes } from '../lib/format';
-import { openFileLocation } from '../lib/platform';
+import {
+  detectBrowserPlatform,
+  getHostPlatform,
+  openFileLocation,
+  platformDeviceLabel,
+  type HostPlatform,
+} from '../lib/platform';
 import { useCourierStore } from '../state/courier-store';
 import { FadeIn, SpotlightCard } from './motion';
 
@@ -178,6 +185,12 @@ export function TransfersScreen() {
 
 export function SettingsScreen() {
   const store = useCourierStore();
+  const [platform, setPlatform] = useState<HostPlatform>(() => detectBrowserPlatform());
+
+  useEffect(() => {
+    void getHostPlatform().then(setPlatform);
+  }, []);
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <SpotlightCard className="p-5">
@@ -200,7 +213,7 @@ export function SettingsScreen() {
       <SpotlightCard className="p-5">
         <div className="flex items-center gap-2">
           <Shield size={16} />
-          <h2 className="text-lg font-semibold">This Mac</h2>
+          <h2 className="text-lg font-semibold">{platformDeviceLabel(platform)}</h2>
         </div>
         <label className="mt-4 flex items-center justify-between rounded-2xl border border-[var(--line)] px-3 py-3 text-sm">
           Notifications

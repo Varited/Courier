@@ -1,4 +1,5 @@
 import { motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   Home,
@@ -6,7 +7,12 @@ import {
   Settings,
   Users,
 } from 'lucide-react';
-import { startWindowDrag } from '../lib/platform';
+import {
+  detectBrowserPlatform,
+  getHostPlatform,
+  startWindowDrag,
+  type HostPlatform,
+} from '../lib/platform';
 import { useCourierStore, type Screen } from '../state/courier-store';
 import { CourierMark } from './CourierMark';
 import { AuroraBackdrop } from './motion';
@@ -34,6 +40,11 @@ export function AppShell({
   nativeTitlebar?: boolean;
 }) {
   const store = useCourierStore();
+  const [platform, setPlatform] = useState<HostPlatform>(() => detectBrowserPlatform());
+
+  useEffect(() => {
+    void getHostPlatform().then(setPlatform);
+  }, []);
 
   return (
     <div className={`relative overflow-hidden ${compact ? 'h-full rounded-[28px]' : 'min-h-screen'} bg-[var(--bg)] text-[var(--text)]`}>
@@ -46,7 +57,7 @@ export function AppShell({
             void startWindowDrag();
           }}
         >
-          <div className={`flex items-center gap-3 ${nativeTitlebar ? 'pl-14' : ''}`}>
+          <div className={`flex items-center gap-3 ${nativeTitlebar && platform === 'macos' ? 'pl-14' : ''}`}>
             <CourierMark />
             <div>
               <p className="font-[family-name:var(--font-display)] text-xl leading-none">Courier</p>
