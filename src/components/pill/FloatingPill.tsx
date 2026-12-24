@@ -1,0 +1,285 @@
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { cn } from '../../lib/cn';
+import { resizePillWindow, shapePillGlass, startWindowDrag } from '../../lib/platform';
+import { useShell } from '../../lib/useShell';
+import { useCourierStore, type PillMode } from '../../state/courier-store';
+import { CourierMark } from '../CourierMark';
+import { TextMorph } from '../effects/text-morph';
+import { OnlineDot, percentOf } from '../ui';
+import { MORPH, pillShape, windowSize } from './geometry';
+import { LensFilter } from './LensFilter';
+import { VIEWS } from './views';
+
+/** Views that dismiss themselves once they have been read. */
+const LINGER_MS: Partial<Record<PillMode, number>> = { delivered: 4200, notice: 9000 };
+
+/** Measures the view that is on screen, so the pill always fits its content. */
+function View({ mode, onHeight }: { mode: Exclude<PillMode, 'idle'>; onHeight: (height: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const Content = VIEWS[mode];
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    onHeight(node.offsetHeight);
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(() => onHeight(node.offsetHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onHeight]);
+  return (
+    <div ref={ref} className="px-4 pb-4 pt-1.5">
+      <Content />
+    </div>
+  );
+}
+
+function Ring({ percent }: { percent: number }) {
+  const length = 2 * Math.PI * 7;
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true" className="-rotate-90">
+      <circle cx="9" cy="9" r="7" stroke="var(--line)" strokeWidth="3" />
+      <motion.circle
+        cx="9"
+        cy="9"
+        r="7"
+        stroke="var(--edge-red)"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeDasharray={length}
+        initial={false}
+        animate={{ strokeDashoffset: length * (1 - percent / 100) }}
+      />
+    </svg>
+  );
+}
+
+function titleFor(mode: PillMode, incoming: boolean): string {
+  switch (mode) {
+    case 'drop':
+      return 'Drop it';
+    case 'compose':
+      return 'Send to';
+    case 'transferring':
+      return incoming ? 'Receiving' : 'Sending';
+    case 'incoming':
+      return 'For you';
+    case 'delivered':
+      return incoming ? 'Received' : 'Delivered';
+    case 'notice':
+      return 'Heads up';
+    default:
+      return 'Courier';
+  }
+}
+
+export function FloatingPill() {
+  const store = useCourierStore();
+  const shell = useShell();
+  const reduceMotion = useReducedMotion();
+  const host = useRef<HTMLDivElement>(null);
+  const press = useRef<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const [contentHeight, setContentHeight] = useState(200);
+
+  const native = shell.window === 'pill';
+  const { style } = shell.pill;
+  const mode: PillMode = store.dragActive ? 'drop' : store.pillMode;
+  const open = mode !== 'idle';
+  const transfer = store.activeTransfer;
+  const percent = transfer ? percentOf(transfer) : 0;
+  const online = store.connections.filter((person) => person.online).length;
+  const shape = pillShape(mode, shell.pill, contentHeight, transfer !== null);
+  const frame = windowSize(shape, style);
+  const durationMs = reduceMotion ? 0 : MORPH.durationMs;
+
+  // Grow the native window before the shape needs the room, and shrink it only
+  // once the shape has finished, so nothing is ever clipped mid-morph.
+  const lastFrame = useRef(frame);
+  useEffect(() => {
+    if (!native) return undefined;
+    const from = lastFrame.current;
+    const reach = { width: Math.max(from.width, frame.width), height: Math.max(from.height, frame.height) };
+    void resizePillWindow(reach.width, reach.height);
+    const timer = window.setTimeout(() => {
+      lastFrame.current = frame;
+      void resizePillWindow(frame.width, frame.height);
+    }, durationMs + 40);
+    lastFrame.current = reach;
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [native, frame.width, frame.height, durationMs]);
+
+  useEffect(() => {
+    if (!native || style !== 'glass') return;
+    void shapePillGlass({ width: shape.width, height: shape.height, radius: shape.radius, durationMs });
+  }, [native, style, shape.width, shape.height, shape.radius, durationMs]);
+
+  const { pillMode, setPillMode } = store;
+  useEffect(() => {
+    const linger = LINGER_MS[pillMode];
+    if (!linger) return undefined;
+    const timer = window.setTimeout(() => setPillMode('idle'), linger);
+    return () => window.clearTimeout(timer);
+  }, [pillMode, setPillMode]);
+
+  // The quick panel is a glance: look away and it folds. Nothing else does.
+  useEffect(() => {
+    if (pillMode === 'idle') return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPillMode('idle');
+    };
+    const fold = () => {
+      if (pillMode === 'expanded') setPillMode('idle');
+    };
+    const onPointer = (event: PointerEvent) => {
+      if (!host.current?.contains(event.target as Node)) fold();
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer);
+    if (native) window.addEventListener('blur', fold);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('blur', fold);
+    };
+  }, [native, pillMode, setPillMode]);
+
+  // Closing never stops a transfer, and opening returns to whatever is going on.
+  const toggle = () => {
+    if (dragged.current) return;
+    if (pillMode !== 'idle') setPillMode('idle');
+    else if (store.incoming) setPillMode('incoming');
+    else if (transfer) setPillMode('transferring');
+    else if (store.selectedFile) setPillMode('compose');
+    else setPillMode('expanded');
+  };
+
+  const incomingFile =
+    mode === 'delivered'
+      ? store.transfers.find((item) => item.state === 'completed')?.direction === 'incoming'
+      : transfer?.direction === 'incoming';
+  const notched = style === 'notch';
+  const morph = reduceMotion
+    ? { duration: 0 }
+    : style === 'glass' && native
+      ? { duration: durationMs / 1000, ease: MORPH.ease }
+      : { type: 'spring' as const, stiffness: 420, damping: open ? 31 : 36, mass: 0.9 };
+
+  return (
+    <motion.div
+      ref={host}
+      data-testid="floating-pill"
+      data-style={style}
+      data-open={open}
+      className="pill relative shrink-0 select-none"
+      initial={false}
+      animate={{ width: shape.width, height: shape.height }}
+      whileHover={!open && !notched && !native && !reduceMotion ? { scale: 1.04 } : undefined}
+      transition={morph}
+    >
+      {style === 'glass' && !native && <LensFilter />}
+      {notched && (
+        <>
+          <span className="pill-shoulder" data-side="left" />
+          <span className="pill-shoulder" data-side="right" />
+        </>
+      )}
+      <motion.div
+        className={cn('pill-surface absolute inset-0 overflow-hidden', style === 'glass' && !native && 'lens')}
+        initial={false}
+        animate={{
+          borderTopLeftRadius: notched ? 0 : shape.radius,
+          borderTopRightRadius: notched ? 0 : shape.radius,
+          borderBottomLeftRadius: shape.radius,
+          borderBottomRightRadius: shape.radius,
+        }}
+        transition={morph}
+      >
+        <button
+          type="button"
+          aria-label="Toggle Courier pill"
+          aria-expanded={open}
+          onClick={toggle}
+          onPointerDown={(event) => {
+            press.current = { x: event.clientX, y: event.clientY };
+            dragged.current = false;
+          }}
+          onPointerMove={(event) => {
+            if (!press.current || dragged.current || !native || notched) return;
+            if (Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > 5) {
+              dragged.current = true;
+              void startWindowDrag();
+              // The OS keeps the release for itself, so no click follows a drag.
+              // Left armed, this guard would swallow the next real click.
+              window.setTimeout(() => {
+                dragged.current = false;
+                press.current = null;
+              }, 300);
+            }
+          }}
+          onPointerUp={() => {
+            press.current = null;
+          }}
+          className={cn(
+            'flex w-full items-center justify-between -outline-offset-[3px]',
+            notched && !open ? 'px-3.5' : 'px-4',
+          )}
+          style={{ height: shape.bar, borderRadius: 'inherit' }}
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            {(!open || !notched) && <CourierMark size={notched ? 26 : 30} />}
+            {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile)}</TextMorph>}
+          </span>
+          {!open && (
+            <motion.span
+              key={transfer ? 'busy' : store.incoming ? 'incoming' : 'online'}
+              className="num flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold"
+              initial={reduceMotion ? false : { opacity: 0, scale: 0.8 }}
+              animate={{ opacity: 1, scale: 1 }}
+            >
+              {transfer ? (
+                <>
+                  <Ring percent={percent} /> {percent}%
+                </>
+              ) : store.incoming ? (
+                <span className="rounded-full bg-red px-2 text-[12px] font-bold leading-5 text-[#1a0503]">1 new</span>
+              ) : (
+                <>
+                  <OnlineDot online={online > 0} /> {online}
+                  {!notched && ' online'}
+                </>
+              )}
+            </motion.span>
+          )}
+        </button>
+
+        <div
+          className="absolute"
+          style={{
+            top: shape.bar,
+            left: '50%',
+            // Fixed to the open width, so text never reflows during the morph.
+            width: open ? shape.width : pillShape('expanded', shell.pill, 0, false).width,
+            transform: 'translateX(-50%)',
+          }}
+        >
+          <AnimatePresence initial={false}>
+            {mode !== 'idle' && (
+              <motion.div
+                key={mode}
+                className="absolute inset-x-0 top-0"
+                initial={reduceMotion ? false : { opacity: 0, filter: 'blur(8px)', scale: 0.96 }}
+                animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }}
+                exit={{ opacity: 0, filter: 'blur(8px)', scale: 0.98, transition: { duration: 0.13 } }}
+                transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <View mode={mode} onHeight={setContentHeight} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}

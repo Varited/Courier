@@ -1,11 +1,32 @@
-import { useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
+import { LoaderCircle, X } from 'lucide-react';
 import { useCourierStore } from '../state/courier-store';
+import { Button } from './ui';
 
 type Step = 'signin' | 'signup' | 'verify';
 
-const inputClass =
-  'w-full rounded-2xl border border-[var(--line)] bg-transparent px-3 py-2 text-sm outline-none focus:border-[var(--brass)]';
+function Field({ label, ...props }: InputHTMLAttributes<HTMLInputElement> & { label: string }) {
+  return (
+    <label className="block text-[13px] font-medium">
+      {label}
+      <input
+        required
+        {...props}
+        className="mt-1 h-11 w-full rounded-[10px] bg-raised px-3 text-[15px] font-normal shadow-[inset_0_0_0_1px_var(--line)] read-only:text-ink-2"
+      />
+    </label>
+  );
+}
+
+function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
+  return (
+    <Button type="submit" kind="primary" disabled={busy} className="w-full">
+      {busy && <LoaderCircle size={16} className="animate-spin" />}
+      {children}
+    </Button>
+  );
+}
 
 /**
  * Modal for signing in, creating an account, and completing email
@@ -20,15 +41,37 @@ export function AuthOverlay() {
   const [code, setCode] = useState('');
   const [info, setInfo] = useState<string | null>(null);
 
+  const reduceMotion = useReducedMotion();
+  const dialog = useRef<HTMLDivElement>(null);
+
   const close = () => store.setShowAuth(false);
 
-  const submitSignIn = async (event: React.FormEvent) => {
+  // A native dialog would do this, but jsdom and the webviews disagree on it.
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.current?.querySelector<HTMLInputElement>('input')?.focus();
+    return () => previous?.focus?.();
+  }, []);
+
+  const keepFocusInside = (event: React.KeyboardEvent) => {
+    if (event.key === 'Escape') close();
+    if (event.key !== 'Tab') return;
+    const items = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input');
+    if (!items?.length) return;
+    const [first, last] = [items[0], items[items.length - 1]];
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  };
+
+  const submitSignIn = async (event: FormEvent) => {
     event.preventDefault();
     setInfo(null);
     await store.signIn(email, password);
   };
 
-  const submitSignUp = async (event: React.FormEvent) => {
+  const submitSignUp = async (event: FormEvent) => {
     event.preventDefault();
     setInfo(null);
     const result = await store.signUp(email, username, password);
@@ -44,7 +87,7 @@ export function AuthOverlay() {
     await store.signIn(email, password);
   };
 
-  const submitVerify = async (event: React.FormEvent) => {
+  const submitVerify = async (event: FormEvent) => {
     event.preventDefault();
     setInfo(null);
     const verified = await store.verifyEmail(email, code);
@@ -60,187 +103,130 @@ export function AuthOverlay() {
   const heading =
     step === 'signin' ? 'Sign in to Courier' : step === 'signup' ? 'Create your account' : 'Verify your email';
 
+  const go = (next: Step) => {
+    setStep(next);
+    setInfo(null);
+  };
+
+  const emailField = (
+    <Field
+      label="Email"
+      type="email"
+      autoComplete="email"
+      value={email}
+      readOnly={step === 'verify'}
+      onChange={(event) => setEmail(event.target.value)}
+    />
+  );
+
+  const passwordField = (
+    <Field
+      label="Password"
+      type="password"
+      autoComplete={step === 'signup' ? 'new-password' : 'current-password'}
+      minLength={8}
+      value={password}
+      onChange={(event) => setPassword(event.target.value)}
+    />
+  );
+
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Account"
-      onClick={close}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') close();
+    <motion.div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#0a1424]/45 p-4 backdrop-blur-[3px]"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.18 }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) close();
       }}
+      onKeyDown={keepFocusInside}
     >
-      <div
-        className="w-full max-w-md rounded-3xl border border-[var(--line)] bg-[var(--bg)] p-6 shadow-[0_40px_120px_rgba(0,0,0,0.5)]"
-        onClick={(event) => event.stopPropagation()}
+      <motion.div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Account"
+        className="airmail w-full max-w-[25rem] rounded-[20px] p-2 shadow-[var(--shadow-2)]"
+        initial={reduceMotion ? false : { y: 28, rotate: -2.5, scale: 0.96 }}
+        animate={{ y: 0, rotate: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 380, damping: 28 }}
       >
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-xs uppercase tracking-[0.22em] text-[var(--text-muted)]">Courier account</p>
-            <h2 className="mt-1 text-xl font-semibold">{heading}</h2>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={close}
-            className="rounded-full border border-[var(--line)] px-3 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text)]"
-          >
-            Close
-          </button>
-        </div>
-
-        {info && (
-          <p className="mt-3 rounded-2xl border border-[var(--line)] px-3 py-2 text-xs text-[var(--text-muted)]">
-            {info}
-          </p>
-        )}
-        {store.authError && (
-          <p role="alert" className="mt-3 rounded-2xl border border-red-400/40 px-3 py-2 text-xs text-red-300">
-            {store.authError}
-          </p>
-        )}
-
-        {step === 'signin' && (
-          <form className="mt-4 space-y-3" onSubmit={submitSignIn}>
-            <label className="block text-sm">
-              Email
-              <input
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
-            </label>
-            <label className="block text-sm">
-              Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={store.authBusy}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--brass)] px-4 py-2.5 text-sm font-semibold text-[#1b140c] disabled:opacity-60"
-            >
-              {store.authBusy && <Loader2 size={14} className="animate-spin" />}
-              Sign in
-            </button>
+        <div className="rounded-[13px] bg-sheet p-6">
+          <div className="flex items-start justify-between gap-4">
+            <h2 className="display text-[26px]">{heading}</h2>
             <button
               type="button"
-              className="w-full rounded-full border border-[var(--line)] px-4 py-2.5 text-sm text-[var(--text-muted)] hover:text-[var(--text)]"
-              onClick={() => {
-                setStep('signup');
-                setInfo(null);
-              }}
+              aria-label="Close"
+              onClick={close}
+              className="-mr-1.5 -mt-1 rounded-lg p-1.5 text-ink-2 hover:bg-hover hover:text-ink"
             >
-              Create an account
+              <X size={18} />
             </button>
-          </form>
-        )}
+          </div>
 
-        {step === 'signup' && (
-          <form className="mt-4 space-y-3" onSubmit={submitSignUp}>
-            <label className="block text-sm">
-              Email
-              <input
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
-            </label>
-            <label className="block text-sm">
-              Username
-              <input
+          {info && <p className="mt-3 text-ink-2">{info}</p>}
+          {store.authError && (
+            <p role="alert" className="mt-3 text-red">
+              {store.authError}
+            </p>
+          )}
+
+          {step === 'signin' && (
+            <form className="mt-5 space-y-3.5" onSubmit={submitSignIn}>
+              {emailField}
+              {passwordField}
+              <div className="space-y-2 pt-1.5">
+                <Submit busy={store.authBusy}>Sign in</Submit>
+                <Button kind="quiet" className="w-full" onClick={() => go('signup')}>
+                  Create an account
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {step === 'signup' && (
+            <form className="mt-5 space-y-3.5" onSubmit={submitSignUp}>
+              {emailField}
+              <Field
+                label="Username"
                 type="text"
                 autoComplete="username"
-                required
+                autoCapitalize="none"
                 minLength={3}
                 maxLength={32}
                 pattern="[a-z0-9_]+"
                 title="Lowercase letters, digits, and underscores"
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
-                className={`mt-1 ${inputClass}`}
               />
-            </label>
-            <label className="block text-sm">
-              Password
-              <input
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className={`mt-1 ${inputClass}`}
-              />
-            </label>
-            <button
-              type="submit"
-              disabled={store.authBusy}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--brass)] px-4 py-2.5 text-sm font-semibold text-[#1b140c] disabled:opacity-60"
-            >
-              {store.authBusy && <Loader2 size={14} className="animate-spin" />}
-              Create account
-            </button>
-            <button
-              type="button"
-              className="w-full rounded-full border border-[var(--line)] px-4 py-2.5 text-sm text-[var(--text-muted)] hover:text-[var(--text)]"
-              onClick={() => {
-                setStep('signin');
-                setInfo(null);
-              }}
-            >
-              Sign in instead
-            </button>
-          </form>
-        )}
+              {passwordField}
+              <div className="space-y-2 pt-1.5">
+                <Submit busy={store.authBusy}>Create account</Submit>
+                <Button kind="quiet" className="w-full" onClick={() => go('signin')}>
+                  Sign in instead
+                </Button>
+              </div>
+            </form>
+          )}
 
-        {step === 'verify' && (
-          <form className="mt-4 space-y-3" onSubmit={submitVerify}>
-            <label className="block text-sm">
-              Email
-              <input
-                type="email"
-                readOnly
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className={`mt-1 ${inputClass} opacity-70`}
-              />
-            </label>
-            <label className="block text-sm">
-              Verification code
-              <input
+          {step === 'verify' && (
+            <form className="mt-5 space-y-3.5" onSubmit={submitVerify}>
+              {emailField}
+              <Field
+                label="Verification code"
                 type="text"
-                required
+                autoComplete="one-time-code"
                 value={code}
                 onChange={(event) => setCode(event.target.value)}
-                className={`mt-1 ${inputClass}`}
               />
-            </label>
-            <button
-              type="submit"
-              disabled={store.authBusy}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[var(--brass)] px-4 py-2.5 text-sm font-semibold text-[#1b140c] disabled:opacity-60"
-            >
-              {store.authBusy && <Loader2 size={14} className="animate-spin" />}
-              Verify email
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+              <div className="pt-1.5">
+                <Submit busy={store.authBusy}>Verify email</Submit>
+              </div>
+            </form>
+          )}
+        </div>
+      </motion.div>
+    </motion.div>
   );
 }

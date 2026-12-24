@@ -1,0 +1,285 @@
+import { BorderBeam } from 'border-beam';
+import { motion, useReducedMotion } from 'motion/react';
+import { FolderOpen, PanelsTopLeft, X } from 'lucide-react';
+import { useRef, type ReactNode } from 'react';
+import { cn } from '../../lib/cn';
+import type { ConnectionPerson } from '../../lib/demo';
+import { formatBytes, formatEta, formatSpeed } from '../../lib/format';
+import { isTauriRuntime, openFileLocation, toggleMainWindow } from '../../lib/platform';
+import { useCourierStore, type PillMode } from '../../state/courier-store';
+import { SlidingNumber } from '../effects/sliding-number';
+import {
+  AirmailProgress,
+  Button,
+  Envelope,
+  FileSummary,
+  OnlineDot,
+  percentOf,
+  Postmark,
+  Stamp,
+  useFilePicker,
+} from '../ui';
+
+/** Online first, so the people you can reach right now are under the pointer. */
+function byPresence(people: ConnectionPerson[]): ConnectionPerson[] {
+  return [...people].sort((a, b) => Number(b.online) - Number(a.online));
+}
+
+function PeopleRow({
+  selected,
+  onPick,
+  asChoice = false,
+}: {
+  selected?: string | null;
+  onPick: (username: string) => void;
+  asChoice?: boolean;
+}) {
+  const { connections } = useCourierStore();
+  const reduceMotion = useReducedMotion();
+  return (
+    <div
+      role={asChoice ? 'radiogroup' : undefined}
+      aria-label={asChoice ? 'Recipient' : undefined}
+      className="scroll-quiet -mx-4 flex gap-0.5 overflow-x-auto px-4 pb-1 pt-1.5"
+    >
+      {byPresence(connections).map((person, index) => {
+        const chosen = selected === person.username;
+        return (
+          <motion.button
+            key={person.id}
+            type="button"
+            role={asChoice ? 'radio' : undefined}
+            aria-checked={asChoice ? chosen : undefined}
+            aria-label={`${person.username}, ${person.online ? 'online' : 'offline'}`}
+            onClick={() => onPick(person.username)}
+            className={cn(
+              'flex w-[4.9rem] shrink-0 flex-col items-center gap-1.5 rounded-xl px-1 pb-1.5 pt-2 transition-colors',
+              chosen ? 'bg-raised shadow-[inset_0_0_0_1.5px_var(--blue)]' : 'hover:bg-hover',
+            )}
+            initial={reduceMotion ? false : { opacity: 0, y: 14, rotate: index % 2 ? 7 : -7 }}
+            animate={{ opacity: 1, y: 0, rotate: 0 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 24, delay: 0.05 + index * 0.035 }}
+          >
+            <motion.span
+              animate={{ y: chosen && !reduceMotion ? -2 : 0, rotate: chosen && !reduceMotion ? -5 : 0 }}
+              transition={{ type: 'spring', stiffness: 500, damping: 18 }}
+            >
+              <Stamp name={person.username} size={38} dimmed={!person.online} />
+            </motion.span>
+            <span className="flex max-w-full items-center gap-1 text-[11px] font-medium">
+              <OnlineDot online={person.online} className="h-1.5 w-1.5" />
+              <span className="truncate">{person.username}</span>
+            </span>
+          </motion.button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ExpandedView() {
+  const store = useCourierStore();
+  const recipient = useRef<string | null>(null);
+  const picker = useFilePicker((file) => {
+    if (recipient.current) store.sendTo(file, recipient.current);
+    else store.dropFile(file);
+  });
+  const choose = (username: string | null) => {
+    recipient.current = username;
+    picker.open();
+  };
+  const desktop = isTauriRuntime();
+
+  return (
+    <div className="space-y-3">
+      {store.connections.length > 0 ? (
+        <PeopleRow onPick={choose} />
+      ) : (
+        <p className="text-ink-2">Add someone in Courier and they show up here.</p>
+      )}
+      <div className="flex gap-2">
+        <Button small kind="primary" className="flex-1" onClick={() => choose(null)}>
+          Choose file
+        </Button>
+        {desktop && (
+          <Button small className="flex-1" onClick={() => void toggleMainWindow()}>
+            <PanelsTopLeft size={15} /> Open Courier
+          </Button>
+        )}
+      </div>
+      {store.mode === 'demo' && (
+        <div className="flex items-center gap-1 border-t border-line pt-2 text-[13px] text-ink-2">
+          <span className="flex-1">Try it</span>
+          <Button
+            small
+            kind="quiet"
+            onClick={() => store.dropFile({ name: 'harbor-notes.pdf', size: 2_480_000 })}
+          >
+            Sample file
+          </Button>
+          <Button small kind="quiet" onClick={store.simulateIncoming}>
+            Sample request
+          </Button>
+        </div>
+      )}
+      {picker.element}
+    </div>
+  );
+}
+
+function DropView() {
+  return (
+    <div className="airmail relative overflow-hidden rounded-[18px] p-1.5">
+      <div className="airmail airmail-run" />
+      <div className="relative flex flex-col items-center gap-2 rounded-[13px] bg-[#0b1220] py-5 text-[#f4f7fc]">
+        <Envelope width={60} open />
+        <p className="font-semibold">Let go to pick who gets it</p>
+      </div>
+    </div>
+  );
+}
+
+function ComposeView() {
+  const store = useCourierStore();
+  const file = store.selectedFile;
+  if (!file) return null;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <Envelope width={46} />
+        <FileSummary name={file.name} detail={formatBytes(file.size)} />
+      </div>
+      {!!file.skipped && (
+        <p className="text-[13px] text-ink-2">
+          Courier sends one file at a time, so {file.skipped === 1 ? 'the other one was' : `${file.skipped} others were`}{' '}
+          left out.
+        </p>
+      )}
+      {store.connections.length > 0 ? (
+        <PeopleRow asChoice selected={store.recipient} onPick={store.setRecipient} />
+      ) : (
+        <p className="text-ink-2">You have nobody to send to yet. Add someone in Courier first.</p>
+      )}
+      <div className="flex gap-2">
+        <Button small className="flex-1" onClick={store.clearFile}>
+          Cancel
+        </Button>
+        <Button small kind="primary" className="flex-1" disabled={!store.recipient} onClick={store.startSend}>
+          Send
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function TransferringView() {
+  const store = useCourierStore();
+  const transfer = store.activeTransfer;
+  if (!transfer) return null;
+  const percent = percentOf(transfer);
+  const outgoing = transfer.direction === 'outgoing';
+  const waiting =
+    transfer.state === 'pending'
+      ? `Waiting for ${transfer.peer} to accept`
+      : transfer.state === 'accepted'
+        ? 'Connecting'
+        : null;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <Stamp name={transfer.peer} size={38} />
+        <FileSummary name={transfer.fileName} detail={`${outgoing ? 'To' : 'From'} ${transfer.peer}`} />
+        <span className="flex items-baseline text-[26px] font-bold tracking-tight">
+          <SlidingNumber value={percent} />
+          <span className="text-[15px]">%</span>
+        </span>
+      </div>
+      <AirmailProgress percent={percent} label={`${transfer.fileName} progress`} />
+      <div className="flex items-center justify-between">
+        <span className="num text-[13px] text-ink-2">
+          {waiting ?? `${formatSpeed(transfer.speedBps ?? 0)}, ${formatEta(transfer.etaSeconds ?? null)}`}
+        </span>
+        <Button small kind="quiet" className="-mr-2" onClick={store.cancelTransfer}>
+          <X size={15} /> Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function IncomingView() {
+  const store = useCourierStore();
+  const item = store.incoming;
+  if (!item) return null;
+  return (
+    <div className="space-y-3">
+      <BorderBeam size="md" borderRadius={16} colorVariant="sunset" duration={2.4}>
+        <div className="flex items-center gap-3 rounded-2xl bg-raised p-3">
+          <Stamp name={item.from} size={42} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] text-ink-2">{item.from} is sending</span>
+            <span className="block truncate font-semibold">{item.fileName}</span>
+            <span className="block text-[13px] text-ink-2">{formatBytes(item.fileSize)}</span>
+          </span>
+        </div>
+      </BorderBeam>
+      <div className="flex gap-2">
+        <Button small className="flex-1" onClick={() => store.declineIncoming()}>
+          Decline
+        </Button>
+        <Button small kind="primary" className="flex-1" onClick={() => store.acceptIncoming()}>
+          Accept
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function DeliveredView() {
+  const store = useCourierStore();
+  const transfer = store.transfers.find((item) => item.state === 'completed');
+  if (!transfer) return null;
+  const incoming = transfer.direction === 'incoming';
+  return (
+    <div className="flex items-center gap-4">
+      <Postmark word={incoming ? 'RECEIVED' : 'DELIVERED'} size={76} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-semibold">{transfer.fileName}</p>
+        <p className="truncate text-[13px] text-ink-2">
+          {incoming ? 'From' : 'To'} {transfer.peer}
+        </p>
+        {transfer.path && (
+          <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
+            <FolderOpen size={15} /> Show file
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NoticeView() {
+  const { notice, setPillMode } = useCourierStore();
+  if (!notice) return null;
+  return (
+    <div role="alert" className="space-y-3">
+      <div>
+        <p className="font-semibold">{notice.title}</p>
+        <p className="mt-0.5 text-ink-2">{notice.detail}</p>
+      </div>
+      <Button small className="w-full" onClick={() => setPillMode('idle')}>
+        Close
+      </Button>
+    </div>
+  );
+}
+
+export const VIEWS: Record<Exclude<PillMode, 'idle'>, () => ReactNode> = {
+  expanded: ExpandedView,
+  drop: DropView,
+  compose: ComposeView,
+  transferring: TransferringView,
+  incoming: IncomingView,
+  delivered: DeliveredView,
+  notice: NoticeView,
+};

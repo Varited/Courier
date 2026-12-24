@@ -56,6 +56,40 @@ jobs:
       - name: Clippy lint check
         run: cargo clippy -p courier-transfer -p courier-server --all-targets -- -D warnings
 
+  desktop:
+    name: Desktop shell (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # Tauri embeds the built frontend at compile time; an empty one will do.
+      - name: Create an empty frontend
+        shell: bash
+        run: mkdir -p dist
+
+      - name: Test courier
+        run: cargo test -p courier
+
+      - name: Clippy lint check
+        run: cargo clippy -p courier --all-targets -- -D warnings
+
   docker:
     name: Server Docker Build
     runs-on: ubuntu-latest
