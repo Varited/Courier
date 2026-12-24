@@ -74,8 +74,7 @@ $('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():docum
 
 function look(dx,dy) {
   const k=.0023*options.sensitivity*(1-game.aim*.4)
-  game.yaw+=dx*k
-  game.pitch=clamp(game.pitch-dy*k,-1.44,1.44)
+  game.look(dx*k,dy*k)
 }
 document.addEventListener('keydown',e=>{
   if(dialog.open) return
@@ -173,7 +172,7 @@ function frame(ms) {
   requestAnimationFrame(frame)
 }
 try {
-  draw=await renderer(view,mesh)
+  draw=await renderer(view,mesh,level)
   screen('menu')
   $('deploy').disabled=false
   requestAnimationFrame(frame)

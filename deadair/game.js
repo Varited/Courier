@@ -28,6 +28,7 @@ export class Game {
   x=0; y=0; z=16; yaw=0; pitch=0; height=1.59
   time=0; health=100; ammo=30; shots=0; hits=0; result=null
   aim=0; stride=0; motion=0; roll=0; kick=0; hurt=0; cooldown=0; loading=0
+  lagX=0; lagY=0
   sparks=[]; impacts=[]; sprint=false; lastStep=0
   constructor(level,sound) {
     this.sound=sound
@@ -39,12 +40,19 @@ export class Game {
       [1.1,3.8,-19.55,3.1], [-7.6,3.8,-10.5,1.55], [1.2,0,-17,2.4]
     ].map(([x,y,z,range],i)=>({
       x,y,z,base:x,range,yaw:0,walk:i,moving:false,health:100,hit:0,death:0,flash:0,
-      delay:1.45+i*.12,burst:0,alert:false,time:0
+      delay:1.45+i*.12,burst:0,time:0
     }))
   }
   get eye() { return [this.x,this.y+this.height,this.z] }
   get remaining() { return this.enemies.filter(a=>a.health>0).length }
   get reloadPose() { return this.loading ? 1-this.loading/reloadTime : 0 }
+
+  look(dx,dy) {
+    this.yaw+=dx
+    this.pitch=clamp(this.pitch-dy,-1.44,1.44)
+    this.lagX=clamp(this.lagX-dx*.11,-.042,.042)
+    this.lagY=clamp(this.lagY+dy*.09,-.03,.03)
+  }
 
   move(dx,dz) {
     const attempt=(x,z)=>{
@@ -129,7 +137,6 @@ export class Game {
       a.delay=Math.max(.68,a.delay)
       return
     }
-    a.alert=true
     a.delay-=dt
     const dx=Math.sin(this.time*.94+a.base)*a.range+a.base-a.x
     const x=a.x+clamp(dx,-dt*.92,dt*.92)
@@ -156,6 +163,8 @@ export class Game {
     }
     this.pitch-=this.kick*.042*dt
     this.kick*=Math.exp(-dt*16)
+    this.lagX*=Math.exp(-dt*9)
+    this.lagY*=Math.exp(-dt*9)
     this.hurt=Math.max(0,this.hurt-dt*1.45)
     const side=input.side||0, front=input.front||0
     const len=Math.max(1,Math.hypot(side,front))

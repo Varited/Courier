@@ -73,7 +73,29 @@ function basis(yaw,pitch,roll) {
   return [...right.map((v,i)=>c*v+s*up[i]), ...up.map((v,i)=>c*v-s*right[i]), ...back]
 }
 
-export async function renderer(canvas,level) {
+// Two floor plans side by side, at 20 texels per metre. Accumulate broad
+// penumbrae and tight contact shadows once rather than per-fragment per prop.
+function floorAO({walls,stairs}) {
+  const canvas=document.createElement('canvas')
+  canvas.width=canvas.height=960
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='white'
+  ctx.fillRect(0,0,960,960)
+  ctx.fillStyle='#202322'
+  for(const y of [0,3.8]) {
+    for(const [x,low,z,x2,high,z2] of [...walls,...stairs]) {
+      if(low>y+.05 || high<y+.15) continue
+      for(const radius of [3,13,31]) {
+        ctx.shadowColor='#0009'
+        ctx.shadowBlur=radius
+        ctx.fillRect((x+12)*20+(y?480:0),(z+24)*20,(x2-x)*20,(z2-z)*20)
+      }
+    }
+  }
+  return canvas
+}
+
+export async function renderer(canvas,level,collision) {
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false})
   if(!gl) throw Error('WebGL 2 is unavailable. Enable hardware acceleration or try another browser.')
   const scene=program(gl,shaders.sceneVS,shaders.sceneFS)
@@ -100,6 +122,9 @@ export async function renderer(canvas,level) {
   texture(0)
   gl.texImage2D(tex,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,horizon)
   mipmaps(tex)
+  texture(6)
+  gl.texImage2D(tex,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,floorAO(collision))
+  mipmaps(tex)
   for(const [unit,images] of [[1,materials],[2,decals()]]) {
     texture(unit,array)
     const {width,height}=images[0]
@@ -108,15 +133,15 @@ export async function renderer(canvas,level) {
     mipmaps(array)
   }
   function attachment(unit,depth,w,h,filter) {
-    texture(unit)
+    const id=texture(unit)
     gl.texImage2D(tex,0,depth?gl.DEPTH_COMPONENT24:gl.RGBA8,w,h,0,
       depth?gl.DEPTH_COMPONENT:gl.RGBA,depth?gl.UNSIGNED_INT:gl.UNSIGNED_BYTE,null)
     gl.texParameteri(tex,gl.TEXTURE_MIN_FILTER,filter)
     gl.texParameteri(tex,gl.TEXTURE_MAG_FILTER,filter)
     gl.texParameteri(tex,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
     gl.texParameteri(tex,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,depth?gl.DEPTH_ATTACHMENT:gl.COLOR_ATTACHMENT0,tex,gl.getParameter(gl.TEXTURE_BINDING_2D),0)
-    return gl.getParameter(gl.TEXTURE_BINDING_2D)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,depth?gl.DEPTH_ATTACHMENT:gl.COLOR_ATTACHMENT0,tex,id,0)
+    return id
   }
   function geometry(data) {
     const vao=gl.createVertexArray(), buffer=gl.createBuffer()
@@ -129,30 +154,38 @@ export async function renderer(canvas,level) {
       gl.vertexAttribPointer(i,size,gl.FLOAT,false,48,offset)
       offset+=size*4
     }
+    let count=data?data.length/12:0
     return (mesh)=>{
       gl.bindVertexArray(vao)
       if(mesh) {
         gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
         gl.bufferData(gl.ARRAY_BUFFER,mesh.data,gl.STREAM_DRAW)
+        count=mesh.offset/12
       }
-      gl.drawArrays(gl.TRIANGLES,0,(mesh?mesh.offset:data.length)/12)
+      gl.drawArrays(gl.TRIANGLES,0,count)
     }
   }
   const drawLevel=geometry(level.data), drawDynamic=geometry(), dynamic=new Mesh()
-  const atlas=gl.createFramebuffer()
-  gl.bindFramebuffer(gl.FRAMEBUFFER,atlas)
-  gl.drawBuffers([gl.NONE])
-  gl.readBuffer(gl.NONE)
-  const size=Math.min(3072,gl.getParameter(gl.MAX_TEXTURE_SIZE))
-  attachment(3,true,size,size,gl.LINEAR)
-  gl.texParameteri(tex,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE)
-  gl.texParameteri(tex,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL)
-  gl.viewport(0,0,size,size)
-  gl.useProgram(shadow.id)
-  gl.enable(gl.DEPTH_TEST)
-  gl.clear(gl.DEPTH_BUFFER_BIT)
-  drawLevel()
-  gl.deleteFramebuffer(atlas)
+  function shadowPass(unit,size) {
+    const atlas=gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER,atlas)
+    gl.drawBuffers([gl.NONE])
+    gl.readBuffer(gl.NONE)
+    attachment(unit,true,size,size,gl.LINEAR)
+    gl.texParameteri(tex,gl.TEXTURE_COMPARE_MODE,gl.COMPARE_REF_TO_TEXTURE)
+    gl.texParameteri(tex,gl.TEXTURE_COMPARE_FUNC,gl.LEQUAL)
+    return draw=>{
+      gl.bindFramebuffer(gl.FRAMEBUFFER,atlas)
+      gl.viewport(0,0,size,size)
+      gl.useProgram(shadow.id)
+      gl.enable(gl.DEPTH_TEST)
+      gl.clear(gl.DEPTH_BUFFER_BIT)
+      draw()
+    }
+  }
+  shadowPass(3,Math.min(3072,gl.getParameter(gl.MAX_TEXTURE_SIZE)))(drawLevel)
+  const movingPass=shadowPass(7,1536)
+  const feet=new Float32Array(18)
   const frame=gl.createFramebuffer()
   let targets=[], width=0, height=0
   function resize(scale) {
@@ -170,6 +203,13 @@ export async function renderer(canvas,level) {
     gl.uniform2f(p.lens,lens*height/width,lens)
   }
   return (game,time,menu,options)=>{
+    dynamic.offset=0
+    feet.fill(100)
+    game.enemies.forEach((a,i)=>{
+      guard(dynamic,a)
+      feet.set([a.x,a.y,a.z],i*3)
+    })
+    movingPass(()=>drawDynamic(dynamic))
     gl.bindFramebuffer(gl.FRAMEBUFFER,frame)
     resize(options.scale)
     gl.viewport(0,0,width,height)
@@ -177,7 +217,7 @@ export async function renderer(canvas,level) {
     const breath=Math.sin(time*1.68)
     const shake=options.motion*(1-.8*aim)
     const cam=basis(game.yaw+(menu?-.158:0),game.pitch+(menu?-.081:0)+kick*.023,
-      (menu?-.046:0)+shake*(game.roll+motion*Math.sin(stride)*.025+breath*.004))
+      (menu?-.046:0)+shake*(game.roll+game.lagX*.95+motion*Math.sin(stride)*.025+breath*.004))
     const eye=game.eye
     eye[1]+=shake*(motion*Math.sin(2*stride)*.042+breath*.006)
     if(menu) eye[0]=.65
@@ -193,23 +233,21 @@ export async function renderer(canvas,level) {
     view(scene,cam,lens)
     gl.uniform3fv(scene.eye,eye)
     gl.uniform1i(scene.maps,1); gl.uniform1i(scene.labels,2); gl.uniform1i(scene.sunlight,3)
+    gl.uniform1i(scene.grounding,6); gl.uniform1i(scene.movingShadow,7)
+    gl.uniform3fv(scene['boots[0]'],feet)
     gl.uniform1f(scene.flash,Math.max(0,kick*2-1))
     gl.uniform1i(scene.hands,0)
     drawLevel()
+    drawDynamic()
     dynamic.offset=0
-    for(const a of game.enemies) {
-      const front=(eye[0]-a.x)*cam[6]+(eye[2]-a.z)*cam[8]
-      if(front<-1 || (eye[2]>3 && a.z<-6) || (eye[2]>8 && a.z<0)) continue
-      guard(dynamic,a)
-    }
     for(const p of game.impacts) dynamic.box(...p,.045,.045,.045,0x1d1914)
     for(const s of game.sparks) dynamic.box(...s.point,.018,.018,.018,0xffac4d,8)
     if(dynamic.offset) drawDynamic(dynamic)
     // Reserve a depth interval for the view model so it can't clip through walls.
     gl.depthRange(0,.2)
     gl.uniform1i(scene.hands,1)
-    gl.uniform2f(scene.sway,(1-aim)*(.017*motion*Math.sin(stride)+breath*.002),
-      (1-aim)*(.012*motion*Math.sin(2*stride)+breath*.004-(game.sprint?.054:0)))
+    gl.uniform2f(scene.sway,(1-aim)*shake*(game.lagX+.017*motion*Math.sin(stride)+breath*.002),
+      (1-aim)*(shake*(game.lagY+.012*motion*Math.sin(2*stride)+breath*.004)-(game.sprint?.054:0)))
     dynamic.offset=0
     weapon(dynamic,{aim,kick,reload:game.reloadPose,time})
     drawDynamic(dynamic)

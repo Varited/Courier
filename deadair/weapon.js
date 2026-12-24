@@ -290,11 +290,11 @@ export function weapon(mesh, pose) {
   function fabric(a,b,sections,sides,axis,wrinkle = 0) {
     const dir = unit(offset(b,a,-1));
     const v = unit(cross(dir,axis)), u = cross(v,dir);
-    let prev;
+    let prev, prevNormals;
     for (let i = 0; i < sections.length; ++i) {
       const [t,w,h,color,mat = cloth] = sections[i];
       const center = blend(a,b,t);
-      const ring = [];
+      const ring = [], normals = [];
       for (let j = 0; j < sides; j++) {
         const angle = j*2*PI/sides;
         const wave = wrinkle * sin(3*angle+1.7*i);
@@ -303,11 +303,22 @@ export function weapon(mesh, pose) {
         const z = 3*wave + wrinkle*5*cos(angle+2.1*i);
         ring.push(point(center[0]+u[0]*x+v[0]*y+dir[0]*z,
           center[1]+u[1]*x+v[1]*y+dir[1]*z, center[2]+u[2]*x+v[2]*y+dir[2]*z));
+        const normal = unit(offset(offset([0,0,0],u,cos(angle)/w),v,sin(angle)/h));
+        normals.push(X.map((n,k)=>n*normal[0]+Y[k]*normal[1]+Z[k]*normal[2]));
       }
       if (!prev) cap(ring,true,color,mat);
-      else bridge(prev,ring,color,mat);
+      else for (let j=0;j<sides;j++) {
+        const k=(j+1)%sides;
+        mesh.vertex(prev[j],prevNormals[j],color,mat);
+        mesh.vertex(prev[k],prevNormals[k],color,mat);
+        mesh.vertex(ring[k],normals[k],color,mat);
+        mesh.vertex(ring[k],normals[k],color,mat);
+        mesh.vertex(ring[j],normals[j],color,mat);
+        mesh.vertex(prev[j],prevNormals[j],color,mat);
+      }
       if (i === sections.length-1) cap(ring,false,color,mat);
       prev = ring;
+      prevNormals = normals;
     }
   }
   const right = [1,0,0], up = [0,1,0];
@@ -326,13 +337,13 @@ export function weapon(mesh, pose) {
     for (let i = -2; i <= 2; i++) {
       tube(tab(i*4,-7,38),tab(i*4,7,38),.95,.95,pad,polymer,5);
     }
-    const fold = 0x4f5041, shadow = 0x30352e, jacket = 0x44483c;
+    const fold = 0x484b3f, shadow = 0x30352e, jacket = 0x404339;
     fabric(wrist,elbow,[
       [.16,35,39,shadow],[.2,45,47,jacket],[.24,46,50,fold],[.27,39,43,shadow],
       [.31,44,49,jacket],[.34,52,53,fold],[.39,49,54,jacket],[.42,43,46,shadow],
       [.47,54,58,jacket],[.51,57,60,fold],[.55,48,51,shadow],[.62,54,59,jacket],
       [.68,60,60,fold],[.72,51,54,shadow],[.78,59,62,jacket],[1,62,66,jacket],
-    ],12,right,1);
+    ],24,right,1);
   }
   // Support hand, pivoting from a high thumb-over-bore grip to the magwell.
   const grip = blend([-2,-67,-273],[0,magY-60,magZ-3],reach);
@@ -343,7 +354,7 @@ export function weapon(mesh, pose) {
     return [grip[0]+x,grip[1]+y*cos(angle)-z*sin(angle),grip[2]+y*sin(angle)+z*cos(angle)];
   }
   const wrist = hand(-61,-62,43);
-  arm(wrist,local([62-88*ads-88*tilt,-372,-230]));
+  arm(wrist,local([-81-40*ads-58*tilt,-342,-227]));
   fabric(wrist,hand(-32,-9,-37),[
     [0,26,32,suede],[.27,29,38,olive],[.58,25,38,olive],[.89,19,29,suede],[1,13,16,pad],
   ],10,right);
