@@ -38,9 +38,9 @@ export interface IceServersResponse {
 }
 
 export type RtcSignalPayload =
-  | { type: 'offer'; sdp: string }
-  | { type: 'answer'; sdp: string }
-  | { type: 'ice-candidate'; candidate: RTCIceCandidateInit };
+  | { type: 'offer'; sdp: string; attempt?: number }
+  | { type: 'answer'; sdp: string; attempt?: number }
+  | { type: 'ice-candidate'; candidate: RTCIceCandidateInit; attempt?: number };
 
 export interface PresenceUpdateData {
   user_id: string;
@@ -78,6 +78,7 @@ export interface TransferStatusData {
   total_bytes?: number;
   error?: string;
   reason?: string;
+  route?: TransferRoute;
 }
 
 export type SignalingEnvelope =
@@ -188,6 +189,7 @@ export interface PeerConnectionLike {
   setLocalDescription(description: RTCSessionDescriptionInit): Promise<void>;
   setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
   addIceCandidate(candidate: RTCIceCandidateInit): Promise<void>;
+  getStats?(): Promise<RTCStatsReport>;
   close(): void;
 }
 
@@ -217,7 +219,18 @@ export interface TransferControllerEvents {
     mimeType: string;
     checksumSha256?: string;
     data?: Uint8Array;
+    /**
+     * Only for a file from storage, which is deleted there once this side is
+     * done. Hand over the saving, and the original is kept if that fails.
+     */
+    waitUntil?: (saved: Promise<unknown>) => void;
   };
+  /** The route is known, or has changed. */
+  route: { transferId: string; route: TransferRoute };
+  /** An outgoing file now waits in storage for its recipient. */
+  stored: { transferId: string; expiresAtMs: number };
+  /** An incoming file was accepted or declined in another window or device. */
+  answered: { transferId: string };
   declined: {
     transferId: string;
     byUserId: string;

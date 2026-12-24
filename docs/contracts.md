@@ -70,6 +70,11 @@ File drops: the UI always handles DOM `drop` events. On macOS and Windows the we
 - `POST /connections/:id/block` → blocks the other participant server-side *(dissolves the connection)*
 - `DELETE /connections/:id` → `200 { removed: true }` *(either participant)*
 - `GET /rtc/ice-servers` → `200 { ice_servers: [{ urls: string | string[], username?: string, credential?: string }], ttl_seconds?: number }` *(requires auth)*
+- `PUT /device-keys` → `{ public_key }` → `200 { key_id }` *(this device's public key for offline delivery; see below)*
+- `GET /users/:id/device-keys` → `200 { keys: [{ key_id, public_key }] }` *(connected, unblocked users only)*
+- `POST /offline` → `{ transfer_id, to_user, file_name, file_size, mime_type?, sealed_size, sealed_keys: SealedKey[] }` → `201 { upload_url, expires_at_ms }` *(`413` over the size limit, `503` when no storage is set up)*
+- `POST /offline/:id/complete` → `200 { expires_at_ms }` *(sender only, once the upload is done; the server checks the stored size and tells the recipient)*
+- `GET /offline/:id` → `200 { download_url, file_size, sealed_size, sealed_keys }` *(recipient only; `410` once expired)*
 - `GET /transfers` → `200 { transfers: TransferRecord[] }` *(authenticated user's sent/received transfers)*
 - `GET /transfers/:id` → `200 { transfer: TransferRecord, events: TransferAuditEvent[] }` *(participant only)*
 
@@ -78,13 +83,33 @@ File drops: the UI always handles DOM `drop` events. On macOS and Windows the we
 ### WebSocket Events (`/ws`)
 Authenticate with `Authorization: Bearer <jwt>` header (or `?token=<jwt>` query param for browser WebSocket APIs). All transfer messages enforce sender/recipient connection & block checks server-side.
 
-- `presence:update` → `{ user_id, online: boolean }`
+- `presence:update` → `{ user_id, online: boolean }`. On connecting, one for each accepted connection, then only changes
 - `transfer:request` → `{ transfer_id, from_user, to_user?, file_name, file_size, route, mime_type?, checksum_sha256? }`
 - `transfer:response` → `{ transfer_id, accepted: boolean, reason?: "declined" | "busy" | "offline" }`
-- `rtc:signal` → `{ transfer_id, from_user, to_user?, payload }` (SDP Offer/Answer or ICE candidate)
-- `transfer:status` → `{ transfer_id, state, bytes_transferred, total_bytes?, error?, reason? }` *(cancellation uses `state: "cancelled"`)*
+- `rtc:signal` → `{ transfer_id, from_user, to_user?, payload }` (SDP Offer/Answer or ICE candidate). `payload.attempt?` is absent on the first try and `2` on the relay retry
+- `transfer:status` → `{ transfer_id, state, bytes_transferred, total_bytes?, error?, reason?, route? }` *(cancellation uses `state: "cancelled"`; `route` is `"direct"` or `"relay"`, sent by the sender with `state: "transferring"` once connected)*
 
 *(Client-to-server `transfer:request` omits `from_user` or lets the server overwrite it from the authenticated session; server populates `from_user` on fan-out.)*
+
+*(A `transfer:response` also goes to the recipient's own other windows and devices, so they stop offering a file that was answered elsewhere.)*
+
+### Routes
+Every transfer starts as `direct`. The route shown in the UI is the one the bytes really take.
+
+1. **`direct`**: ICE is tried with every server, TURN included. If ICE itself picks a relayed candidate pair, the route becomes `relay`.
+2. **`relay`**: when ICE fails, or has not connected after 12 s, and no byte has been sent, the sender starts over once with fresh TURN credentials, `iceTransportPolicy: "relay"` and `payload.attempt: 2`. The recipient answers that offer on a new peer connection and ignores signals from an older attempt. Without a TURN server there is nothing to fall back to, and the transfer fails.
+3. **`offline`**: when the server answers `transfer:response { accepted: false, reason: "offline" }`, the sender delivers the same `transfer_id` through storage.
+
+### Offline Delivery
+Encryption happens on the devices. Storage and database only ever hold ciphertext and keys they cannot open. File name, size and type are visible to the server, as on the other routes.
+
+- **Device keys**: each device makes a P-256 ECDH key pair per account and registers the raw 65-byte public key (base64). `key_id` is the hex SHA-256 of it. Revoking a device removes its key. The server hands out these keys, so it is trusted to hand out the right ones.
+- **Sealed file**: a random AES-256-GCM key per transfer. The file is cut into 1 MiB pieces, each followed by its 16-byte tag. The nonce is 7 zero bytes, the piece number as uint32 BE, and `1` for the last piece or `0`. An empty file is one empty last piece. So `sealed_size = file_size + 16 * max(1, ceil(file_size / 1 MiB))`.
+- **`SealedKey`** `{ key_id, ephemeral_key, wrapped_key }`, one per recipient device, all base64: the file key encrypted with AES-256-GCM (zero nonce) under HKDF-SHA256 of the ECDH secret between a fresh ephemeral key and the device key. HKDF salt is `ephemeral public key || device public key`, info is `courier-offline-v1`. The additional data is `JSON.stringify([transfer_id, sender_id, recipient_id, file_name, file_size])`.
+- **Waiting**: the record stays `pending` for 7 days from `POST /offline`. Then it becomes `expired`, and both sides get `transfer:status`. The server deletes the stored file once the transfer has ended in any way. The bucket's own 7-day lifecycle rule is a second line of defence.
+- **Taking it back**: the sender cancels with `transfer:status { state: "cancelled" }`, while uploading or while the file waits.
+- **On reconnect**: the server sends `transfer:request { route: "offline" }` for every waiting file as soon as the recipient's socket opens. A download that broke off is offered again the same way, and may be accepted again.
+- **Bucket CORS**: apps upload and download straight from storage with presigned URLs, so the bucket must allow `PUT` and `GET` from any origin. MinIO does by default. R2 and B2 need a rule.
 
 ### DataChannel Wire Framing (Direct P2P)
 Ordered binary `RTCDataChannel` (`courier-transfer`, `binaryType = "arraybuffer"`), chunk size `16 KiB`–`64 KiB` (default `16 KiB`):
@@ -101,7 +126,7 @@ Valid states:
 `pending | accepted | declined | transferring | completed | cancelled | failed | expired`
 
 Valid transitions:
-- `pending` → `accepted | declined | expired | cancelled`
+- `pending` → `accepted | declined | expired | cancelled | failed` *(`failed` when the server refuses it, or an offline upload breaks off)*
 - `accepted` → `transferring | cancelled | failed`
 - `transferring` → `completed | cancelled | failed`
 

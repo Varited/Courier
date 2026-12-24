@@ -26,7 +26,11 @@ impl TransferState {
             (self, next),
             (
                 Self::Pending,
-                Self::Accepted | Self::Declined | Self::Expired | Self::Cancelled
+                Self::Accepted
+                    | Self::Declined
+                    | Self::Expired
+                    | Self::Cancelled
+                    | Self::Failed
             ) | (
                 Self::Accepted,
                 Self::Transferring | Self::Cancelled | Self::Failed

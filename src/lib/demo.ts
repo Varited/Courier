@@ -27,6 +27,8 @@ export interface TransferItem {
   state: TransferState;
   route: TransferRoute;
   bytesTransferred: number;
+  /** Outgoing, and kept in storage for its recipient until this moment. */
+  heldUntil?: number;
   path?: string;
   /** Live transfers report real throughput; demo transfers estimate it. */
   speedBps?: number;
@@ -42,6 +44,8 @@ export interface SelectedFile {
   /** How many other files came in the same drop. Courier sends one at a time. */
   skipped?: number;
 }
+
+const DAY_MS = 86_400_000;
 
 export const DEMO_CONNECTIONS: ConnectionPerson[] = [
   { id: 'maya', username: 'maya.chen', online: true },
@@ -79,6 +83,17 @@ export const DEMO_TRANSFERS: TransferItem[] = [
     state: 'completed',
     route: 'direct',
     bytesTransferred: 6_400_000,
+  },
+  {
+    id: 'tx-3',
+    peer: 'noor.alvi',
+    fileName: 'contact-sheet.pdf',
+    fileSize: 9_100_000,
+    direction: 'outgoing',
+    state: 'pending',
+    route: 'offline',
+    bytesTransferred: 9_100_000,
+    heldUntil: Date.now() + 5 * DAY_MS,
   },
   {
     id: 'tx-2',

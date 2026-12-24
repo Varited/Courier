@@ -10,6 +10,7 @@ type Listener = (payload: unknown) => void;
 const live = vi.hoisted(() => ({
   listeners: new Map<string, (payload: never) => void>(),
   initiateTransfer: vi.fn(),
+  cancelTransfer: vi.fn(),
 }));
 
 vi.mock('../lib/transfer/live', () => ({
@@ -20,9 +21,16 @@ vi.mock('../lib/transfer/live', () => ({
         return () => live.listeners.delete(event);
       },
       initiateTransfer: live.initiateTransfer,
-      cancelTransfer: vi.fn().mockResolvedValue(undefined),
+      cancelTransfer: live.cancelTransfer,
+      acceptTransfer: vi.fn().mockResolvedValue(undefined),
+      getTransfer: () => ({ state: 'pending' }),
     },
-    signaling: { onMessage: () => () => undefined },
+    signaling: {
+      onMessage: (listener: (payload: never) => void) => {
+        live.listeners.set('message', listener);
+        return () => undefined;
+      },
+    },
     dispose: () => undefined,
   }),
 }));
@@ -67,6 +75,7 @@ beforeEach(() => {
   skipWelcome();
   live.listeners.clear();
   live.initiateTransfer.mockReset();
+  live.cancelTransfer.mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(() => {
@@ -162,5 +171,124 @@ describe('preferences', () => {
     expect(document.documentElement).not.toHaveClass('theme-dark');
     await user.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByRole('radio', { name: 'Day' })).toBeChecked();
+  });
+});
+
+describe('routes', () => {
+  /** Ada is sent a file, and `events` is what the controller then says. */
+  async function sendToAda() {
+    signIn();
+    live.initiateTransfer.mockResolvedValue({
+      transferId: 't1',
+      fileName: 'plan.pdf',
+      fileSize: 1000,
+      state: 'pending',
+      route: 'direct',
+      bytesTransferred: 0,
+    });
+    render(<App />);
+    drop(await screen.findByRole('button', { name: /^ada, / }), [new File(['x'], 'plan.pdf')]);
+    await within(pill()).findByText('Waiting for ada to accept');
+  }
+  const state = (next: string, more = {}) => emit('state', { transferId: 't1', state: next, phase: 'open', ...more });
+  const progress = (bytesTransferred: number) => emit('progress', { transferId: 't1', bytesTransferred, speedBps: 10, etaSeconds: 5 });
+  const openTransfers = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole('button', { name: /^Transfers/ }));
+
+  it('shows a transfer moving over to the relay', async () => {
+    await sendToAda();
+    expect(within(pill()).queryByText('Direct')).toBeNull();
+    state('accepted');
+    emit('route', { transferId: 't1', route: 'relay' });
+    expect(within(pill()).getByText(/Trying the relay/)).toBeInTheDocument();
+    state('transferring');
+    progress(100);
+    expect(within(pill()).getByText('Relay')).toBeInTheDocument();
+  });
+
+  it('shows a file on hold, and lets it be taken back', async () => {
+    const user = userEvent.setup();
+    await sendToAda();
+    emit('route', { transferId: 't1', route: 'offline' });
+    expect(within(pill()).getByText(/Sealing it/)).toBeInTheDocument();
+    progress(500);
+    expect(within(pill()).getByText('Offline')).toBeInTheDocument();
+    emit('stored', { transferId: 't1', expiresAtMs: new Date(2027, 0, 5).getTime() });
+    expect(pill()).toHaveAttribute('data-verdict', 'good');
+    expect(within(pill()).getByText(/ada gets it when they are back/)).toBeInTheDocument();
+    expect(within(pill()).queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByText('DELIVERED')).toBeNull();
+
+    await openTransfers(user);
+    expect(screen.getByRole('heading', { name: 'On hold for them' })).toBeInTheDocument();
+    expect(screen.getByText(/Waits for ada until/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Take back plan.pdf' }));
+    expect(live.cancelTransfer).toHaveBeenCalledWith('t1');
+    expect(screen.queryByRole('heading', { name: 'On hold for them' })).toBeNull();
+  });
+
+  it('does not push aside what is being done when an old file arrives', async () => {
+    await sendToAda();
+    emit('route', { transferId: 't1', route: 'offline' });
+    emit('stored', { transferId: 't1', expiresAtMs: Date.now() + 1e8 });
+    drop(window, [new File(['x'], 'next.txt')]);
+    expect(await within(pill()).findByText('next.txt')).toBeInTheDocument();
+    state('accepted');
+    state('completed');
+    expect(within(pill()).getByText('next.txt')).toBeInTheDocument();
+  });
+
+  it('says they are offline, not that they refused', async () => {
+    await sendToAda();
+    state('declined', { reason: 'offline' });
+    expect(await within(pill()).findByText('They are offline')).toBeInTheDocument();
+    expect(screen.queryByText(/chose not to/)).toBeNull();
+  });
+
+  it('says so when nobody picked it up in time', async () => {
+    await sendToAda();
+    emit('stored', { transferId: 't1', expiresAtMs: Date.now() });
+    state('expired');
+    expect(await within(pill()).findByText(/did not take plan\.pdf within 7 days/)).toBeInTheDocument();
+  });
+
+  const arrive = (route: string) =>
+    emit('incoming', { transferId: 'in1', fromUser: 'usr_ada', fileName: 'gift.zip', fileSize: 10, route });
+
+  it('knows names and who is online even when that arrives before the contact list', async () => {
+    signIn();
+    render(<App />);
+    emit('message', { event: 'presence:update', data: { user_id: 'usr_ada', online: true } });
+    arrive('offline');
+    expect(await within(pill()).findByText('ada left you this')).toBeInTheDocument();
+    expect(screen.queryByText(/usr_ada/)).toBeNull();
+    expect(screen.getByRole('button', { name: /^ada, online/ })).toBeInTheDocument();
+  });
+
+  it('announces what was left while away, and puts it back if the download breaks off', async () => {
+    signIn();
+    render(<App />);
+    await screen.findByRole('button', { name: /^ada, / });
+    arrive('offline');
+    const user = userEvent.setup();
+    expect(await within(pill()).findByText('ada left you this')).toBeInTheDocument();
+    await user.click(within(pill()).getByRole('button', { name: 'Accept' }));
+    emit('state', { transferId: 'in1', state: 'failed', error: 'The download broke off.' });
+    emit('error', { transferId: 'in1', code: 'x', message: 'The download broke off.', recoverable: true });
+    await user.click(screen.getByRole('button', { name: /^Inbox/ }));
+    expect(screen.getByText(/left while you were away/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['answered in another window', () => emit('answered', { transferId: 'in1' })],
+    ['taken back by the sender', () => emit('state', { transferId: 'in1', state: 'cancelled' })],
+  ])('stops asking once it was %s', async (_how, event) => {
+    signIn();
+    render(<App />);
+    await screen.findByRole('button', { name: /^ada, / });
+    arrive('direct');
+    expect(await within(pill()).findByText('gift.zip')).toBeInTheDocument();
+    event();
+    expect(pill()).toHaveAttribute('data-open', 'false');
   });
 });

@@ -39,6 +39,25 @@ services:
       - "9001:9001"
     volumes:
       - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Makes the bucket for offline delivery, with its 7-day rule, then exits.
+  minio-setup:
+    image: minio/minio:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set courier http://minio:9000 courier_minio courier_minio_password
+        mc mb --ignore-existing courier/courier-offline
+        echo '{"Rules":[{"ID":"seven-days","Status":"Enabled","Expiration":{"Days":7}}]}' |
+          mc ilm import courier/courier-offline
 
 volumes:
   postgres_data:

@@ -127,7 +127,13 @@ export function SettingsScreen() {
         {launch !== null && (
           <Row
             label="Open at login"
-            detail={launchError ? 'The system refused the change.' : 'Keeps the pill ready when you start up'}
+            detail={
+              launchError
+                ? 'The system refused the change.'
+                : launch
+                  ? 'Courier starts when you log in'
+                  : 'Courier stays closed until you open it'
+            }
           >
             <Switch label="Open at login" checked={launch} onChange={(on) => void changeLaunch(on)} />
           </Row>

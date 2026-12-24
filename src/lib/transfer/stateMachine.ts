@@ -7,7 +7,7 @@ import type {
 } from './types';
 
 const VALID_TRANSITIONS: Record<TransferState, ReadonlyArray<TransferState>> = {
-  pending: ['accepted', 'declined', 'expired', 'cancelled'],
+  pending: ['accepted', 'declined', 'expired', 'cancelled', 'failed'],
   accepted: ['transferring', 'cancelled', 'failed'],
   declined: [],
   transferring: ['completed', 'cancelled', 'failed'],
@@ -64,9 +64,11 @@ export class TransferStateMachine {
   private readonly createdAt: number;
   private updatedAt: number;
   private readonly meta: TransferMachineInit;
+  private routeValue: TransferRoute;
 
   constructor(init: TransferMachineInit, now: () => number = () => Date.now()) {
     this.meta = init;
+    this.routeValue = init.route;
     this.now = now;
     this.checksumSha256 = init.checksumSha256;
     const timestamp = now();
@@ -115,6 +117,15 @@ export class TransferStateMachine {
     this.updatedAt = this.now();
   }
 
+  get route(): TransferRoute {
+    return this.routeValue;
+  }
+
+  setRoute(route: TransferRoute): void {
+    this.routeValue = route;
+    this.updatedAt = this.now();
+  }
+
   setChecksum(checksumSha256: string): void {
     this.checksumSha256 = checksumSha256;
     this.updatedAt = this.now();
@@ -128,7 +139,7 @@ export class TransferStateMachine {
       fileName: this.meta.fileName,
       fileSize: this.meta.fileSize,
       mimeType: this.meta.mimeType,
-      route: this.meta.route,
+      route: this.routeValue,
       state: this.stateValue,
       phase: this.phaseValue,
       bytesTransferred: this.bytesTransferred,

@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod connections;
+pub mod offline;
 pub mod signaling;
 pub mod transfers;
 

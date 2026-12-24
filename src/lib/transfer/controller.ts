@@ -6,9 +6,11 @@ import {
   streamChunksWithBackpressure,
 } from './chunking';
 import { TypedEventEmitter } from './events';
-import { buildRtcConfiguration } from './ice';
+import { buildRtcConfiguration, hasRelay, routeFromStats } from './ice';
+import { OfflineError, type OfflineRoute } from './offline';
 import { ProgressEstimator } from './progress';
 import { ChunkAssembler } from './reassembly';
+import type { Letter } from './seal';
 import {
   TransferStateMachine,
   canTransition,
@@ -25,16 +27,32 @@ import type {
   SignalingEnvelope,
   SignalingTransport,
   TransferControllerEvents,
+  TransferRequestData,
+  TransferRoute,
   TransferSnapshot,
   TransferState,
 } from './types';
 
 const DATA_CHANNEL_LABEL = 'courier-transfer';
 
+/** Networks that drop packets in silence would keep ICE trying far longer. */
+const CONNECT_TIMEOUT_MS = 12_000;
+const RELAY_TIMEOUT_MS = 20_000;
+/** How long the recipient allows for both of those, and the messages between. */
+const SLACK_MS = 8_000;
+const RELAY_ATTEMPT = 2;
+
+/** Thrown inside a connection attempt that a newer one has replaced. */
+const SUPERSEDED = new Error('A newer connection attempt took over');
+
 export interface DirectTransferControllerOptions {
   userId: string;
   signaling: SignalingTransport;
   fetchIceServers: () => Promise<IceServerEntry[]>;
+  /** Delivery through storage. Without it, people who are offline get nothing. */
+  offline?: OfflineRoute;
+  connectTimeoutMs?: number;
+  relayTimeoutMs?: number;
   peerConnectionFactory?: (config: RTCConfiguration) => PeerConnectionLike;
   chunkSize?: number;
   highWaterMark?: number;
@@ -58,17 +76,43 @@ interface InternalSession {
   assembler?: ChunkAssembler;
   progress?: ProgressEstimator;
   abortController: AbortController;
-  pendingIceCandidates: RTCIceCandidateInit[];
+  pendingIceCandidates: Array<{ candidate: RTCIceCandidateInit; attempt: number }>;
+  /** 1 with every ICE server, 2 through the relay only. */
+  attempt: number;
+  /** There is a relay left to try. */
+  relayAvailable: boolean;
+  connectTimer?: ReturnType<typeof setTimeout>;
+  /** Settles once the server knows the route, so nothing overtakes that. */
+  routeReported?: Promise<void>;
+  /** What an incoming transfer was announced as, to offer it again. */
+  request?: TransferRequestData;
   expectedEof?: { totalChunks: number; totalBytes: number; checksumSha256?: string };
   streamStarted: boolean;
   finalized: boolean;
 }
 
+function newSession(machine: TransferStateMachine): InternalSession {
+  return {
+    machine,
+    abortController: new AbortController(),
+    pendingIceCandidates: [],
+    attempt: 1,
+    relayAvailable: false,
+    streamStarted: false,
+    finalized: false,
+  };
+}
+
+/** Marks everything but the first attempt, which older apps know nothing of. */
+const attemptTag = (session: InternalSession) => (session.attempt > 1 ? { attempt: session.attempt } : {});
+
 /**
- * Event-driven, non-UI controller managing direct WebRTC DataChannel file transfers:
+ * Event-driven, non-UI controller managing file transfers over all three routes:
  * - Handshake (`transfer:request` -> explicit `acceptTransfer` / `declineTransfer`)
  * - Lazy peer-connection creation (only AFTER accept)
  * - SDP Offer/Answer + trickle ICE with early-candidate buffering
+ * - A second attempt through the TURN relay when ICE fails before any data moved
+ * - Delivery through encrypted storage when the recipient is offline
  * - Chunked streaming (16–64 KiB) with `bufferedAmount` backpressure
  * - Real-time progress (bytes, total, %, speed, ETA) & SHA-256 verification
  * - Cancellation and full buffer/socket cleanup at any active stage
@@ -77,6 +121,9 @@ export class DirectTransferController {
   private readonly userId: string;
   private readonly signaling: SignalingTransport;
   private readonly fetchIceServers: () => Promise<IceServerEntry[]>;
+  private readonly offline?: OfflineRoute;
+  private readonly connectTimeoutMs: number;
+  private readonly relayTimeoutMs: number;
   private readonly pcFactory: (config: RTCConfiguration) => PeerConnectionLike;
   private readonly chunkSize: number;
   private readonly highWaterMark?: number;
@@ -93,6 +140,9 @@ export class DirectTransferController {
     this.userId = options.userId;
     this.signaling = options.signaling;
     this.fetchIceServers = options.fetchIceServers;
+    this.offline = options.offline;
+    this.connectTimeoutMs = options.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+    this.relayTimeoutMs = options.relayTimeoutMs ?? RELAY_TIMEOUT_MS;
     this.pcFactory =
       options.peerConnectionFactory ??
       ((config) => new RTCPeerConnection(config) as unknown as PeerConnectionLike);
@@ -156,14 +206,7 @@ export class DirectTransferController {
       this.now,
     );
 
-    const session: InternalSession = {
-      machine,
-      source: input.file,
-      abortController: new AbortController(),
-      pendingIceCandidates: [],
-      streamStarted: false,
-      finalized: false,
-    };
+    const session: InternalSession = { ...newSession(machine), source: input.file };
     this.sessions.set(transferId, session);
 
     await this.signaling.send({
@@ -184,7 +227,7 @@ export class DirectTransferController {
 
   async acceptTransfer(transferId: string): Promise<void> {
     this.assertNotDisposed();
-    const session = this.requireSession(transferId);
+    const session = this.requireAnswerable(transferId);
     const snap = session.machine.snapshot();
     if (snap.direction !== 'incoming') {
       throw new Error(`Cannot accept outgoing transfer "${transferId}"`);
@@ -194,6 +237,19 @@ export class DirectTransferController {
     session.machine.setPhase('negotiating');
     this.emitState(session, 'accepted');
 
+    if (snap.route === 'offline') {
+      await this.signaling.send({
+        event: 'transfer:response',
+        data: { transfer_id: transferId, accepted: true },
+      });
+      void this.receiveOffline(session);
+      return;
+    }
+
+    // The sender decides when to try again. This side only decides when to stop.
+    this.setConnectTimer(session, this.connectTimeoutMs + this.relayTimeoutMs + SLACK_MS, () =>
+      this.failConnection(session),
+    );
     try {
       await this.ensurePeerConnection(session);
       await this.signaling.send({
@@ -214,7 +270,7 @@ export class DirectTransferController {
     reason: DeclineReason = 'declined',
   ): Promise<void> {
     this.assertNotDisposed();
-    const session = this.requireSession(transferId);
+    const session = this.requireAnswerable(transferId);
     const snap = session.machine.snapshot();
     if (snap.direction !== 'incoming') {
       throw new Error(`Cannot decline outgoing transfer "${transferId}"`);
@@ -305,16 +361,32 @@ export class DirectTransferController {
     this.emitter.removeAllListeners();
   }
 
-  private handleIncomingRequest(data: {
-    transfer_id: string;
-    from_user?: string;
-    file_name: string;
-    file_size: number;
-    route: 'direct' | 'relay' | 'offline';
-    mime_type?: string;
-    checksum_sha256?: string;
-  }): void {
-    if (this.sessions.has(data.transfer_id)) return;
+  private handleIncomingRequest(data: TransferRequestData): void {
+    const known = this.sessions.get(data.transfer_id);
+    // A stored file comes round again after every reconnection. That is news
+    // only if this side gave up on it.
+    if (known && !(data.route === 'offline' && known.machine.state === 'failed')) return;
+    this.openIncoming(data);
+    const fromUser = data.from_user ?? 'unknown';
+    this.emitter.emit('incoming', {
+      transferId: data.transfer_id,
+      fromUser,
+      fileName: data.file_name,
+      fileSize: data.file_size,
+      mimeType: data.mime_type || 'application/octet-stream',
+      route: data.route,
+      checksumSha256: data.checksum_sha256,
+    });
+  }
+
+  /** When a download from storage breaks off, the question is open again. */
+  private requireAnswerable(transferId: string): InternalSession {
+    const session = this.requireSession(transferId);
+    const { route, state } = session.machine;
+    return route === 'offline' && state === 'failed' && session.request ? this.openIncoming(session.request) : session;
+  }
+
+  private openIncoming(data: TransferRequestData): InternalSession {
     const fromUser = data.from_user ?? 'unknown';
     const mimeType = data.mime_type || 'application/octet-stream';
 
@@ -332,24 +404,9 @@ export class DirectTransferController {
       this.now,
     );
 
-    const session: InternalSession = {
-      machine,
-      abortController: new AbortController(),
-      pendingIceCandidates: [],
-      streamStarted: false,
-      finalized: false,
-    };
+    const session: InternalSession = { ...newSession(machine), request: data };
     this.sessions.set(data.transfer_id, session);
-
-    this.emitter.emit('incoming', {
-      transferId: data.transfer_id,
-      fromUser,
-      fileName: data.file_name,
-      fileSize: data.file_size,
-      mimeType,
-      route: data.route,
-      checksumSha256: data.checksum_sha256,
-    });
+    return session;
   }
 
   private async handleIncomingResponse(data: {
@@ -361,7 +418,19 @@ export class DirectTransferController {
     if (!session || isTerminalState(session.machine.state)) return;
 
     const snap = session.machine.snapshot();
-    if (snap.direction !== 'outgoing') return;
+    if (snap.direction !== 'outgoing') {
+      // Our own answer, given in another window or on another device.
+      if (snap.state === 'pending') {
+        this.sessions.delete(data.transfer_id);
+        this.emitter.emit('answered', { transferId: data.transfer_id });
+      }
+      return;
+    }
+
+    if (!data.accepted && data.reason === 'offline' && this.offline && session.source) {
+      await this.sendOffline(session, this.offline, session.source);
+      return;
+    }
 
     if (!data.accepted) {
       this.transitionSession(session, 'declined', { reason: data.reason ?? 'declined' });
@@ -375,45 +444,228 @@ export class DirectTransferController {
     }
 
     this.transitionSession(session, 'accepted');
+    // From storage they fetch it by themselves.
+    if (snap.route === 'offline') return;
     session.machine.setPhase('negotiating');
     this.emitState(session, 'accepted');
+    await this.offerConnection(session);
+  }
 
+  /** The sender's side of one connection attempt. */
+  private async offerConnection(session: InternalSession): Promise<void> {
+    const { attempt } = session;
+    const { transferId, peerUserId } = session.machine.snapshot();
+    this.setConnectTimer(
+      session,
+      attempt === RELAY_ATTEMPT ? this.relayTimeoutMs : this.connectTimeoutMs,
+      () => {
+        if (attempt === RELAY_ATTEMPT || session.relayAvailable) this.connectionLost(session);
+        // Nothing to switch to, so this attempt may have the other's time too.
+        else this.setConnectTimer(session, this.relayTimeoutMs, () => this.failConnection(session));
+      },
+    );
     try {
       const pc = await this.ensurePeerConnection(session);
-      if (isTerminalState(session.machine.state)) {
-        pc.close();
-        return;
-      }
-
       const dc = pc.createDataChannel(DATA_CHANNEL_LABEL, { ordered: true });
       this.attachDataChannel(session, dc);
 
       const offer = await pc.createOffer();
-      if (isTerminalState(session.machine.state)) return;
+      if (session.pc !== pc) return;
 
       await pc.setLocalDescription(offer);
+      if (session.pc !== pc) return;
       session.machine.setPhase('connecting');
       this.emitState(session, 'accepted');
 
       await this.signaling.send({
         event: 'rtc:signal',
         data: {
-          transfer_id: data.transfer_id,
-          to_user: snap.peerUserId,
-          payload: {
-            type: 'offer',
-            sdp: offer.sdp ?? '',
-          },
+          transfer_id: transferId,
+          to_user: peerUserId,
+          payload: { type: 'offer', sdp: offer.sdp ?? '', ...attemptTag(session) },
         },
       });
     } catch (err) {
-      if (!isTerminalState(session.machine.state)) {
-        this.failSession(
-          session,
-          'OFFER_FAILED',
-          err instanceof Error ? err.message : String(err),
-        );
+      if (session.attempt !== attempt || isTerminalState(session.machine.state)) return;
+      this.failSession(session, 'OFFER_FAILED', err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** An attempt ended without a connection. Try the relay, if that is left. */
+  private connectionLost(session: InternalSession): void {
+    if (isTerminalState(session.machine.state)) return;
+    if (session.attempt >= RELAY_ATTEMPT || !session.relayAvailable) {
+      this.failConnection(session);
+      return;
+    }
+    this.closePeer(session);
+    session.machine.setPhase('negotiating');
+    // The recipient keeps waiting: the sender's next offer is on its way.
+    if (session.machine.snapshot().direction !== 'outgoing') return;
+    session.attempt = RELAY_ATTEMPT;
+    this.setRoute(session, 'relay');
+    void this.offerConnection(session);
+  }
+
+  private failConnection(session: InternalSession): void {
+    this.failAndTell(
+      session,
+      'ICE_CONNECTION_FAILED',
+      session.attempt >= RELAY_ATTEMPT
+        ? 'The two devices could not connect, not even through the relay.'
+        : 'The two devices could not connect. One of them may be on a network that does not allow it.',
+    );
+  }
+
+  /** For a lost connection, where the other side may not have noticed yet. */
+  private failAndTell(session: InternalSession, code: string, message: string): void {
+    const { transferId, bytesTransferred } = session.machine.snapshot();
+    this.failSession(session, code, message);
+    void this.signaling.send({
+      event: 'transfer:status',
+      data: { transfer_id: transferId, state: 'failed', bytes_transferred: bytesTransferred, error: message },
+    });
+  }
+
+  /** Until the first byte has left or arrived, starting over costs nothing. */
+  private canStartOver(session: InternalSession): boolean {
+    return !session.streamStarted && !session.assembler && !session.finalized;
+  }
+
+  private setConnectTimer(session: InternalSession, ms: number, onTimeout: () => void): void {
+    clearTimeout(session.connectTimer);
+    session.connectTimer = setTimeout(onTimeout, ms);
+  }
+
+  private setRoute(session: InternalSession, route: TransferRoute): void {
+    session.machine.setRoute(route);
+    this.emitter.emit('route', { transferId: session.machine.snapshot().transferId, route });
+  }
+
+  /** Finds out which way the bytes go, and tells the UI, the server and the peer. */
+  private async reportRoute(session: InternalSession, pc: PeerConnectionLike | undefined): Promise<void> {
+    let route: TransferRoute | null = session.attempt >= RELAY_ATTEMPT ? 'relay' : null;
+    if (!route && pc?.getStats) {
+      const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), 1000));
+      const stats = await Promise.race([pc.getStats().catch(() => null), late]);
+      route = stats && routeFromStats(stats);
+    }
+    route ??= 'direct';
+    this.setRoute(session, route);
+    const snap = session.machine.snapshot();
+    if (snap.state !== 'transferring' && snap.state !== 'completed') return;
+    await this.signaling.send({
+      event: 'transfer:status',
+      data: {
+        transfer_id: snap.transferId,
+        state: 'transferring',
+        bytes_transferred: 0,
+        total_bytes: snap.fileSize,
+        route,
+      },
+    });
+  }
+
+  /* ---------- Through storage ---------- */
+
+  private letterFor(session: InternalSession): Letter {
+    const { transferId, direction, peerUserId, fileName, fileSize } = session.machine.snapshot();
+    const outgoing = direction === 'outgoing';
+    return {
+      transferId,
+      senderId: outgoing ? this.userId : peerUserId,
+      recipientId: outgoing ? peerUserId : this.userId,
+      fileName,
+      fileSize,
+    };
+  }
+
+  private offlineProgress(session: InternalSession): (bytes: number) => void {
+    const { transferId, fileSize } = session.machine.snapshot();
+    const estimator = new ProgressEstimator(transferId, fileSize, this.now);
+    return (bytes) => {
+      if (isTerminalState(session.machine.state)) return;
+      session.machine.setBytesTransferred(bytes);
+      this.emitter.emit('progress', estimator.update(bytes));
+    };
+  }
+
+  private async sendOffline(session: InternalSession, offline: OfflineRoute, file: BinarySource): Promise<void> {
+    const letter = this.letterFor(session);
+    this.setRoute(session, 'offline');
+    try {
+      const { expiresAtMs } = await offline.send(letter, file, {
+        signal: session.abortController.signal,
+        onProgress: this.offlineProgress(session),
+      });
+      session.source = undefined;
+      if (isTerminalState(session.machine.state)) return;
+      this.emitter.emit('stored', { transferId: letter.transferId, expiresAtMs });
+    } catch (err) {
+      if (isTerminalState(session.machine.state)) return;
+      if (err instanceof OfflineError && err.trouble === 'off') {
+        this.transitionSession(session, 'declined', { reason: 'offline' });
+        this.cleanupResources(session);
+        this.emitter.emit('declined', {
+          transferId: letter.transferId,
+          byUserId: letter.recipientId,
+          reason: 'offline',
+        });
+        return;
       }
+      const message = err instanceof Error ? err.message : String(err);
+      this.failSession(session, 'OFFLINE_SEND_FAILED', message);
+      this.sayFailed(letter, message);
+    }
+  }
+
+  private sayFailed({ transferId, fileSize }: Letter, error: string): void {
+    void this.signaling.send({
+      event: 'transfer:status',
+      data: { transfer_id: transferId, state: 'failed', bytes_transferred: 0, total_bytes: fileSize, error },
+    });
+  }
+
+  private async receiveOffline(session: InternalSession): Promise<void> {
+    const letter = this.letterFor(session);
+    const { transferId, fileName, fileSize } = letter;
+    const say = (state: TransferState, bytes: number) =>
+      this.signaling.send({
+        event: 'transfer:status',
+        data: { transfer_id: transferId, state, bytes_transferred: bytes, total_bytes: fileSize },
+      });
+    try {
+      if (!this.offline) throw new Error('This version of Courier cannot open stored files.');
+      this.transitionSession(session, 'transferring');
+      await say('transferring', 0);
+      const data = await this.offline.receive(letter, {
+        signal: session.abortController.signal,
+        onProgress: this.offlineProgress(session),
+      });
+      if (isTerminalState(session.machine.state)) return;
+
+      const saving: Promise<unknown>[] = [];
+      this.emitter.emit('complete', {
+        transferId,
+        fileName,
+        fileSize,
+        mimeType: session.machine.snapshot().mimeType,
+        data,
+        waitUntil: (saved) => saving.push(saved),
+      });
+      // Saying "completed" deletes the stored copy, so not before there is another.
+      await Promise.all(saving);
+      if (isTerminalState(session.machine.state)) return;
+      session.machine.setBytesTransferred(fileSize);
+      this.transitionSession(session, 'completed');
+      this.cleanupResources(session);
+      await say('completed', fileSize);
+    } catch (err) {
+      if (isTerminalState(session.machine.state)) return;
+      const message = err instanceof Error ? err.message : String(err);
+      const trouble = err instanceof OfflineError ? err.trouble : 'connection';
+      this.failSession(session, 'OFFLINE_RECEIVE_FAILED', message, trouble === 'connection');
+      if (trouble === 'damaged') this.sayFailed(letter, message);
     }
   }
 
@@ -426,8 +678,10 @@ export class DirectTransferController {
     if (!session || isTerminalState(session.machine.state)) return;
 
     const payload = data.payload;
+    const attempt = payload.attempt ?? 1;
+    if (attempt < session.attempt) return;
     if (payload.type === 'ice-candidate') {
-      if (session.pc && session.pc.remoteDescription) {
+      if (attempt === session.attempt && session.pc && session.pc.remoteDescription) {
         try {
           await session.pc.addIceCandidate(payload.candidate);
         } catch (err) {
@@ -439,26 +693,32 @@ export class DirectTransferController {
           });
         }
       } else {
-        session.pendingIceCandidates.push(payload.candidate);
+        session.pendingIceCandidates.push({ candidate: payload.candidate, attempt });
       }
       return;
     }
 
+    // Accepted in another window: that one answers.
+    if (session.machine.state === 'pending') return;
+    if (attempt > session.attempt) {
+      if (payload.type !== 'offer' || !this.canStartOver(session)) return;
+      this.closePeer(session);
+      session.attempt = attempt;
+      this.setRoute(session, 'relay');
+    }
+
     try {
       const pc = await this.ensurePeerConnection(session);
-      if (isTerminalState(session.machine.state)) {
-        pc.close();
-        return;
-      }
 
       if (payload.type === 'offer') {
         await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
         await this.flushPendingIceCandidates(session);
 
         const answer = await pc.createAnswer();
-        if (isTerminalState(session.machine.state)) return;
+        if (session.pc !== pc) return;
 
         await pc.setLocalDescription(answer);
+        if (session.pc !== pc) return;
         session.machine.setPhase('connecting');
         this.emitState(session, 'accepted');
 
@@ -470,6 +730,7 @@ export class DirectTransferController {
             payload: {
               type: 'answer',
               sdp: answer.sdp ?? '',
+              ...attemptTag(session),
             },
           },
         });
@@ -478,7 +739,7 @@ export class DirectTransferController {
         await this.flushPendingIceCandidates(session);
       }
     } catch (err) {
-      if (!isTerminalState(session.machine.state)) {
+      if (session.attempt === attempt && !isTerminalState(session.machine.state)) {
         this.failSession(
           session,
           'SIGNAL_ERROR',
@@ -494,11 +755,25 @@ export class DirectTransferController {
     bytes_transferred: number;
     error?: string;
     reason?: string;
+    route?: TransferRoute;
   }): void {
     const session = this.sessions.get(data.transfer_id);
-    if (!session || isTerminalState(session.machine.state)) return;
+    if (!session) return;
+    // A small file can be here before the news of how it came.
+    if (data.route && data.route !== session.machine.route) this.setRoute(session, data.route);
+    if (isTerminalState(session.machine.state)) return;
 
     const snap = session.machine.snapshot();
+    if (data.state === 'transferring') {
+      if (snap.route === 'offline' && snap.state === 'accepted') this.transitionSession(session, 'transferring');
+      return;
+    }
+    if (data.state === 'expired') {
+      session.abortController.abort(new Error('Expired'));
+      if (canTransition(session.machine.state, 'expired')) this.transitionSession(session, 'expired');
+      this.cleanupResources(session);
+      return;
+    }
     if (data.state === 'cancelled') {
       session.abortController.abort(new Error(data.reason ?? 'Remote peer cancelled'));
       if (canTransition(session.machine.state, 'cancelled')) {
@@ -527,12 +802,19 @@ export class DirectTransferController {
   private async ensurePeerConnection(session: InternalSession): Promise<PeerConnectionLike> {
     if (session.pc) return session.pc;
 
+    const { attempt } = session;
+    // Asked for each time, because TURN credentials run out.
     const iceServers = await this.fetchIceServers();
     if (isTerminalState(session.machine.state)) {
       throw new Error('Transfer ended before peer connection could be created');
     }
+    if (session.attempt !== attempt) throw SUPERSEDED;
+    if (session.pc) return session.pc;
+    session.relayAvailable = hasRelay(iceServers);
 
-    const rtcConfig = buildRtcConfiguration(iceServers);
+    // One relayed end is enough, so the recipient stays open to any address.
+    const relayOnly = attempt >= RELAY_ATTEMPT && session.machine.snapshot().direction === 'outgoing';
+    const rtcConfig = buildRtcConfiguration(iceServers, relayOnly ? { iceTransportPolicy: 'relay' } : undefined);
     const pc = this.pcFactory(rtcConfig);
     session.pc = pc;
 
@@ -557,6 +839,7 @@ export class DirectTransferController {
           payload: {
             type: 'ice-candidate',
             candidate: candidateInit,
+            ...attemptTag(session),
           },
         },
       });
@@ -567,7 +850,8 @@ export class DirectTransferController {
       if (pc.connectionState === 'connected') {
         session.machine.setPhase('open');
       } else if (pc.connectionState === 'failed') {
-        this.failSession(session, 'ICE_CONNECTION_FAILED', 'WebRTC peer connection failed');
+        if (this.canStartOver(session)) this.connectionLost(session);
+        else this.failAndTell(session, 'ICE_CONNECTION_FAILED', 'The connection dropped. Send the file again.');
       }
     };
 
@@ -591,6 +875,7 @@ export class DirectTransferController {
         dc.close();
         return;
       }
+      clearTimeout(session.connectTimer);
       session.machine.setPhase('open');
       if (canTransition(session.machine.state, 'transferring')) {
         this.transitionSession(session, 'transferring');
@@ -600,6 +885,7 @@ export class DirectTransferController {
 
       if (snap.direction === 'outgoing' && !session.streamStarted) {
         session.streamStarted = true;
+        session.routeReported = this.reportRoute(session, session.pc).catch(() => undefined);
         void this.startSending(session, dc);
       }
     };
@@ -615,21 +901,22 @@ export class DirectTransferController {
       }
     };
 
-    dc.onerror = () => {
-      if (!isTerminalState(session.machine.state)) {
-        this.failSession(session, 'DATACHANNEL_ERROR', 'RTCDataChannel error');
-      }
-    };
+    // Chrome reports a channel that the other side closed as an error first.
+    dc.onerror = () => this.channelLost(session, 'DATACHANNEL_ERROR');
+    dc.onclose = () => this.channelLost(session, 'DATACHANNEL_CLOSED');
+  }
 
-    dc.onclose = () => {
-      if (!isTerminalState(session.machine.state) && !session.finalized) {
-        this.failSession(
-          session,
-          'DATACHANNEL_CLOSED',
-          'RTCDataChannel closed before transfer completed',
-        );
-      }
-    };
+  private channelLost(session: InternalSession, code: string): void {
+    if (isTerminalState(session.machine.state) || session.finalized) return;
+    if (!this.canStartOver(session)) {
+      this.failAndTell(session, code, 'The connection dropped. Send the file again.');
+      return;
+    }
+    if (session.machine.snapshot().direction === 'incoming') {
+      // Perhaps the sender is about to come back through the relay.
+      this.setConnectTimer(session, this.relayTimeoutMs + SLACK_MS, () => this.failConnection(session));
+    }
+    this.connectionLost(session);
   }
 
   private async startSending(session: InternalSession, dc: DataChannelLike): Promise<void> {
@@ -750,15 +1037,18 @@ export class DirectTransferController {
       this.transitionSession(session, 'completed');
       this.cleanupResources(session);
 
-      void this.signaling.send({
-        event: 'transfer:status',
-        data: {
-          transfer_id: completedSnap.transferId,
-          state: 'completed',
-          bytes_transferred: completedSnap.fileSize,
-          total_bytes: completedSnap.fileSize,
-        },
-      });
+      // The server only takes `completed` after `transferring`.
+      void Promise.resolve(session.routeReported).then(() =>
+        this.signaling.send({
+          event: 'transfer:status',
+          data: {
+            transfer_id: completedSnap.transferId,
+            state: 'completed',
+            bytes_transferred: completedSnap.fileSize,
+            total_bytes: completedSnap.fileSize,
+          },
+        }),
+      );
 
       this.emitter.emit('complete', {
         transferId: completedSnap.transferId,
@@ -859,10 +1149,12 @@ export class DirectTransferController {
 
   private async flushPendingIceCandidates(session: InternalSession): Promise<void> {
     if (!session.pc || !session.pc.remoteDescription) return;
-    const queue = session.pendingIceCandidates.splice(0);
-    for (const candidate of queue) {
-      if (isTerminalState(session.machine.state)) break;
-      await session.pc.addIceCandidate(candidate);
+    const { pc, attempt } = session;
+    const queue = session.pendingIceCandidates.filter((entry) => entry.attempt === attempt);
+    session.pendingIceCandidates = session.pendingIceCandidates.filter((entry) => entry.attempt > attempt);
+    for (const { candidate } of queue) {
+      if (session.pc !== pc) break;
+      await pc.addIceCandidate(candidate);
     }
   }
 
@@ -895,7 +1187,7 @@ export class DirectTransferController {
     });
   }
 
-  private failSession(session: InternalSession, code: string, message: string): void {
+  private failSession(session: InternalSession, code: string, message: string, recoverable = false): void {
     if (isTerminalState(session.machine.state)) return;
     session.abortController.abort(new Error(message));
     if (canTransition(session.machine.state, 'failed')) {
@@ -907,14 +1199,20 @@ export class DirectTransferController {
       transferId: snap.transferId,
       code,
       message,
-      recoverable: false,
+      recoverable,
     });
   }
 
   private cleanupResources(session: InternalSession): void {
+    clearTimeout(session.connectTimer);
     session.assembler?.clear();
     session.pendingIceCandidates.length = 0;
+    this.closePeer(session);
+    session.machine.setPhase('closed');
+    session.source = undefined;
+  }
 
+  private closePeer(session: InternalSession): void {
     if (session.dc) {
       session.dc.onopen = null;
       session.dc.onmessage = null;
@@ -940,9 +1238,6 @@ export class DirectTransferController {
       }
       session.pc = undefined;
     }
-
-    session.machine.setPhase('closed');
-    session.source = undefined;
   }
 
   private requireSession(transferId: string): InternalSession {

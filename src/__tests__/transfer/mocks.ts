@@ -309,3 +309,13 @@ export function createBinarySource(
     },
   };
 }
+
+/** jsdom's `Blob` has no `arrayBuffer`, and Node's `Response` does not know it. */
+export function bytesOf(blob: Blob): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsArrayBuffer(blob);
+  });
+}

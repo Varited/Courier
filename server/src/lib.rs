@@ -1,16 +1,18 @@
 use std::sync::Arc;
 
 use axum::{
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde::Serialize;
 use tower_http::cors::CorsLayer;
 
 pub mod auth;
+pub mod blob;
 pub mod config;
 pub mod email;
 pub mod ice;
+pub mod offline;
 pub mod routes;
 pub mod state;
 pub mod store;
@@ -86,7 +88,13 @@ pub fn build_router_with_state(state: AppState) -> Router {
         // transfers & signaling
         .route("/rtc/ice-servers", get(routes::get_ice_servers))
         .route("/transfers", get(routes::list_transfers))
-        .route("/transfers/:id", get(routes::get_transfer_detail));
+        .route("/transfers/:id", get(routes::get_transfer_detail))
+        // offline delivery
+        .route("/device-keys", put(routes::offline::put_device_key))
+        .route("/users/:id/device-keys", get(routes::offline::get_device_keys))
+        .route("/offline", post(routes::offline::start))
+        .route("/offline/:id", get(routes::offline::collect))
+        .route("/offline/:id/complete", post(routes::offline::complete));
 
     Router::new()
         .route("/", get(root))

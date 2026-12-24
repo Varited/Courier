@@ -47,7 +47,7 @@ import {
   createLiveTransferController,
   type LiveTransferHandle,
 } from '../lib/transfer/live';
-import type { BinarySource } from '../lib/transfer/types';
+import type { BinarySource, TransferControllerEvents } from '../lib/transfer/types';
 
 export type Screen = 'Home' | 'Connections' | 'Inbox' | 'Transfers' | 'Settings';
 export type PillMode =
@@ -79,6 +79,11 @@ export interface Verdict {
 /** How long a verdict colours the window, in milliseconds. */
 const VERDICT_MS = 5200;
 
+const HOLD_MS = 7 * 86_400_000;
+
+/** What the pill must not be pulled away from by news of an older file. */
+const BUSY_MODES: PillMode[] = ['compose', 'transferring', 'incoming'];
+
 /** `'demo'` = preview data, `'live'` = signed in against the real backend. */
 export type StoreMode = 'demo' | 'live';
 
@@ -107,6 +112,8 @@ interface CourierStoreValue {
   transfers: TransferItem[];
   incoming: InboxItem | null;
   activeTransfer: TransferItem | null;
+  /** What the pill is showing a postmark for. */
+  settledTransfer: TransferItem | null;
   theme: ThemePreference;
   setTheme: (theme: ThemePreference) => void;
   notificationsEnabled: boolean;
@@ -120,6 +127,8 @@ interface CourierStoreValue {
   sendTo: (file: SelectedFile, username: string) => void;
   notice: Notice | null;
   cancelTransfer: () => void;
+  /** Deletes a file that still waits for its recipient. */
+  takeBack: (item: TransferItem) => void;
   acceptIncoming: (item?: InboxItem) => void;
   declineIncoming: (item?: InboxItem) => void;
   simulateIncoming: () => void;
@@ -180,6 +189,15 @@ function hasSession(): boolean {
 
 /** Still going, including a send nobody has answered yet. */
 export function isRunning(item: TransferItem): boolean {
+  return !item.heldUntil && isOpen(item);
+}
+
+/** Out of our hands: the recipient fetches it when they are back. */
+export function isHeld(item: TransferItem): boolean {
+  return !!item.heldUntil && isOpen(item);
+}
+
+function isOpen(item: TransferItem): boolean {
   return item.state === 'pending' || item.state === 'accepted' || item.state === 'transferring';
 }
 
@@ -198,6 +216,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [transfers, setTransfers] = useState<TransferItem[]>(() => (hasSession() ? [] : DEMO_TRANSFERS));
   const [incoming, setIncoming] = useState<InboxItem | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [settledId, setSettledId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState(loadPreferences);
   const { theme, notifications: notificationsEnabled, sounds: soundsEnabled } = prefs;
   useEffect(() => {
@@ -250,23 +269,34 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [verdict]);
 
+  const transfersRef = useRef(transfers);
+  transfersRef.current = transfers;
+
+  /**
+   * Shows how something ended. News of a file that was left days ago can come
+   * at any moment, so it does not interrupt.
+   */
+  const settle = useCallback((next: PillMode, transferId?: string) => {
+    const held = !!transfersRef.current.find((item) => item.id === transferId)?.heldUntil;
+    setPillMode((mode) => (held && BUSY_MODES.includes(mode) ? mode : next));
+    return held;
+  }, []);
+
   /** Something went wrong. Every notice is one. */
   const showNotice = useCallback(
     (title: string, detail: string, transferId?: string) => {
       setNotice({ title, detail });
-      setPillMode('notice');
+      settle('notice', transferId);
       judge('bad', title, detail, transferId);
     },
-    [judge],
+    [judge, settle],
   );
 
-  const transfersRef = useRef(transfers);
-  transfersRef.current = transfers;
   const showDelivered = useCallback(
     (transferId: string) => {
       const item = transfersRef.current.find((entry) => entry.id === transferId);
-      setSelectedFile(null);
-      setPillMode('delivered');
+      setSettledId(transferId);
+      if (!settle('delivered', transferId)) setSelectedFile(null);
       judge(
         'good',
         item?.direction === 'incoming' ? 'Received' : 'Delivered',
@@ -274,8 +304,36 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         transferId,
       );
     },
+    [judge, settle],
+  );
+
+  const showHeld = useCallback(
+    (transferId: string, heldUntil: number) => {
+      const item = transfersRef.current.find((entry) => entry.id === transferId);
+      setTransfers((current) =>
+        current.map((entry) =>
+          entry.id === transferId
+            ? { ...entry, state: 'pending', heldUntil, bytesTransferred: entry.fileSize, speedBps: 0 }
+            : entry,
+        ),
+      );
+      setSettledId(transferId);
+      setPillMode((mode) => (mode === 'transferring' || mode === 'idle' ? 'delivered' : mode));
+      judge('good', 'Waiting for them', item ? `${item.fileName} is there when ${item.peer} is back` : '', transferId);
+    },
     [judge],
   );
+
+  /** It cannot be answered any more. */
+  const dropIncoming = useCallback((transferId: string) => {
+    setInbox((current) => current.filter((item) => item.id !== transferId));
+    setIncoming((current) => (current?.id === transferId ? null : current));
+  }, []);
+
+  useEffect(() => {
+    // Whatever closed the question also closes the card that asked it.
+    if (!incoming) setPillMode((mode) => (mode === 'incoming' ? 'idle' : mode));
+  }, [incoming]);
 
   // ---------------------------------------------------------------------
   // Live mode: connect the real transfer controller + signaling, load the
@@ -326,10 +384,24 @@ export function CourierProvider({ children }: { children: ReactNode }) {
             : item,
         ),
       );
-      if (ev.state === 'completed') {
+      const item = transfersRef.current.find((entry) => entry.id === ev.transferId);
+      if (!item) {
+        // A question nobody answered here, or one that was just declined.
+        if (ev.state !== 'pending') dropIncoming(ev.transferId);
+      } else if (ev.state === 'completed') {
         showDelivered(ev.transferId);
+      } else if (ev.state === 'declined' && ev.reason === 'offline') {
+        showNotice('They are offline', `Send it again when ${item.peer} is back.`, ev.transferId);
       } else if (ev.state === 'declined') {
         showNotice('Declined', 'They chose not to take this file.', ev.transferId);
+      } else if (ev.state === 'expired') {
+        showNotice(
+          'Not picked up',
+          item.direction === 'outgoing'
+            ? `${item.peer} did not take ${item.fileName} within 7 days, so it was deleted.`
+            : `${item.fileName} waited 7 days and was deleted.`,
+          ev.transferId,
+        );
       } else if (ev.state === 'failed') {
         showNotice('Transfer stopped', ev.error ?? 'The connection dropped. Send the file again.', ev.transferId);
       } else if (ev.state === 'cancelled') {
@@ -340,22 +412,48 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     // Only the receiving side gets bytes here. Without this they would be lost.
     const unsubComplete = handle.controller.on('complete', (ev) => {
       if (!ev.data) return;
-      void saveReceivedFile(ev.fileName, ev.data, ev.mimeType)
-        .then((path) => {
-          if (!path) return;
-          setTransfers((current) =>
-            current.map((item) => (item.id === ev.transferId ? { ...item, path } : item)),
-          );
-        })
-        .catch((err) => {
+      const saving = saveReceivedFile(ev.fileName, ev.data, ev.mimeType).then((path) => {
+        if (!path) return;
+        setTransfers((current) =>
+          current.map((item) => (item.id === ev.transferId ? { ...item, path } : item)),
+        );
+      });
+      if (ev.waitUntil) {
+        // Still in storage until this works. If it does not, `error` says so.
+        ev.waitUntil(saving);
+        return;
+      }
+      saving.catch((err) => {
           showNotice(
             'Could not save the file',
             errorMessage(err, 'Check that your Downloads folder is writable.'),
           );
-        });
+      });
     });
 
-    const unsubIncoming = handle.controller.on('incoming', (evt) => {
+    const unsubRoute = handle.controller.on('route', ({ transferId, route }) => {
+      setTransfers((current) => current.map((item) => (item.id === transferId ? { ...item, route } : item)));
+    });
+
+    const unsubStored = handle.controller.on('stored', (ev) => showHeld(ev.transferId, ev.expiresAtMs));
+
+    const unsubAnswered = handle.controller.on('answered', (ev) => dropIncoming(ev.transferId));
+
+    const unsubError = handle.controller.on('error', (ev) => {
+      if (!ev.recoverable || !ev.transferId) return;
+      const item = transfersRef.current.find((entry) => entry.id === ev.transferId);
+      if (!item) return;
+      // The stored copy is still there, so the question goes back in the Inbox.
+      setInbox((current) => [
+        { id: item.id, from: item.peer, fileName: item.fileName, fileSize: item.fileSize, route: item.route, waiting: true },
+        ...current.filter((entry) => entry.id !== item.id),
+      ]);
+    });
+
+    const presence = new Map<string, boolean>();
+    let listed: Promise<void> = Promise.resolve();
+
+    const announce = (evt: TransferControllerEvents['incoming']) => {
       const peer = connectionsRef.current.find((person) => person.id === evt.fromUser);
       const item: InboxItem = {
         id: evt.transferId,
@@ -363,43 +461,55 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         fileName: evt.fileName,
         fileSize: evt.fileSize,
         route: evt.route,
-        waiting: false,
+        waiting: evt.route === 'offline',
       };
       setInbox((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
       setIncoming(item);
-      setPillMode('incoming');
+      setPillMode((mode) => (item.waiting && BUSY_MODES.includes(mode) ? mode : 'incoming'));
       // Every window hears about this file. Only one of them should knock.
       void getShellWindow().then((where) => {
         if (where === 'pill' || where === 'browser') play('incoming');
       });
       if (notificationsRef.current) {
         void notify(
-          `${item.from} wants to send you a file`,
+          item.waiting ? `${item.from} left you a file` : `${item.from} wants to send you a file`,
           `${item.fileName}, ${formatBytes(item.fileSize)}`,
         ).catch(() => undefined);
       }
+    };
+
+    const unsubIncoming = handle.controller.on('incoming', (evt) => {
+      if (connectionsRef.current.some((person) => person.id === evt.fromUser)) {
+        announce(evt);
+        return;
+      }
+      // Files that waited are offered at once, before the names have loaded.
+      void listed.then(() => {
+        if (liveRef.current === handle && handle.controller.getTransfer(evt.transferId)?.state === 'pending') announce(evt);
+      });
     });
 
     const unsubSignaling = handle.signaling.onMessage((msg) => {
       if (msg.event === 'presence:update') {
         const { user_id, online } = msg.data;
+        presence.set(user_id, online);
         setConnections((current) =>
           current.map((person) => (person.id === user_id ? { ...person, online } : person)),
         );
       }
     });
 
-    void (async () => {
+    listed = (async () => {
       try {
         const lists = await api.listConnections();
-        setConnections(
-          lists.connections.map((c) => ({
-            id: c.peer_id,
-            username: c.peer_username ?? c.peer_id,
-            online: connectionsRef.current.find((p) => p.id === c.peer_id)?.online ?? false,
-            connectionId: c.id,
-          })),
-        );
+        const people = lists.connections.map((c) => ({
+          id: c.peer_id,
+          username: c.peer_username ?? c.peer_id,
+          online: presence.get(c.peer_id) ?? false,
+          connectionId: c.id,
+        }));
+        connectionsRef.current = people;
+        setConnections(people);
         setPendingRequests([
           ...lists.incoming.map((c) => ({
             id: c.id,
@@ -424,6 +534,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       unsubState();
       unsubComplete();
       unsubIncoming();
+      unsubRoute();
+      unsubStored();
+      unsubAnswered();
+      unsubError();
       unsubSignaling();
       handle.dispose();
       liveRef.current = null;
@@ -434,6 +548,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const activeTransfer = useMemo(
     () => transfers.find(isRunning) ?? null,
     [transfers],
+  );
+  const settledTransfer = useMemo(
+    () => transfers.find((item) => item.id === settledId) ?? null,
+    [settledId, transfers],
   );
 
   const updatePrefs = useCallback((patch: Partial<typeof prefs>) => {
@@ -535,11 +653,17 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         if (done) {
           stopTicker();
           setRecipient(null);
-          showDelivered(id);
+          const held = transfersRef.current.find((item) => item.id === id);
+          if (held?.route === 'offline' && held.direction === 'outgoing') {
+            setSelectedFile(null);
+            showHeld(id, Date.now() + HOLD_MS);
+          } else {
+            showDelivered(id);
+          }
         }
       }, step);
     },
-    [showDelivered, showNotice, stopTicker],
+    [showDelivered, showHeld, showNotice, stopTicker],
   );
 
   const dropFile = useCallback((file: SelectedFile) => {
@@ -646,6 +770,16 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     setRecipient(null);
     setPillMode(incoming ? 'incoming' : 'idle');
   }, [authUser, incoming, stopTicker, transfers]);
+
+  const takeBack = useCallback(
+    (item: TransferItem) => {
+      if (authUser) void liveRef.current?.controller.cancelTransfer(item.id).catch(() => undefined);
+      setTransfers((current) =>
+        current.map((entry) => (entry.id === item.id ? { ...entry, state: 'cancelled' } : entry)),
+      );
+    },
+    [authUser],
+  );
 
   // ---------------------------------------------------------------------
   // Incoming files. Live inbox entries are real controller sessions;
@@ -1022,6 +1156,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       transfers,
       incoming,
       activeTransfer,
+      settledTransfer,
       theme,
       setTheme,
       notificationsEnabled,
@@ -1034,6 +1169,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       sendTo,
       notice,
       cancelTransfer,
+      takeBack,
       acceptIncoming,
       declineIncoming,
       simulateIncoming,
@@ -1076,6 +1212,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       transfers,
       incoming,
       activeTransfer,
+      settledTransfer,
       theme,
       setTheme,
       notificationsEnabled,
@@ -1087,6 +1224,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       sendTo,
       notice,
       cancelTransfer,
+      takeBack,
       acceptIncoming,
       declineIncoming,
       simulateIncoming,

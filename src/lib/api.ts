@@ -56,6 +56,30 @@ export interface LookupUser {
   username: string;
 }
 
+/** A file's key, sealed for one device. See `lib/transfer/seal.ts`. */
+interface ApiSealedKey {
+  key_id: string;
+  ephemeral_key: string;
+  wrapped_key: string;
+}
+
+export interface StartOfflineInput {
+  transfer_id: string;
+  to_user: string;
+  file_name: string;
+  file_size: number;
+  mime_type?: string;
+  sealed_size: number;
+  sealed_keys: ApiSealedKey[];
+}
+
+export interface StoredFile {
+  download_url: string;
+  file_size: number;
+  sealed_size: number;
+  sealed_keys: ApiSealedKey[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -110,7 +134,7 @@ export function clearSession(): void {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   token?: string | null;
 }
@@ -219,5 +243,26 @@ export const api = {
 
   async removeConnection(connectionId: string): Promise<{ removed: boolean }> {
     return request(`/connections/${encodeURIComponent(connectionId)}`, { method: 'DELETE' });
+  },
+
+  // Offline delivery
+  async putDeviceKey(publicKey: string): Promise<{ key_id: string }> {
+    return request('/device-keys', { method: 'PUT', body: { public_key: publicKey } });
+  },
+
+  async deviceKeysOf(userId: string): Promise<{ keys: Array<{ key_id: string; public_key: string }> }> {
+    return request(`/users/${encodeURIComponent(userId)}/device-keys`);
+  },
+
+  async startOffline(input: StartOfflineInput): Promise<{ upload_url: string; expires_at_ms: number }> {
+    return request('/offline', { method: 'POST', body: input });
+  },
+
+  async completeOffline(transferId: string): Promise<{ expires_at_ms: number }> {
+    return request(`/offline/${encodeURIComponent(transferId)}/complete`, { method: 'POST', body: {} });
+  },
+
+  async collectOffline(transferId: string): Promise<StoredFile> {
+    return request(`/offline/${encodeURIComponent(transferId)}`);
   },
 };

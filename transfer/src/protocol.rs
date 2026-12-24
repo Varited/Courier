@@ -24,12 +24,25 @@ pub struct IceCandidateInit {
 }
 
 /// SDP Offer/Answer or ICE candidate payload for `rtc:signal`.
+/// `attempt` is absent on the first try, and `2` on the relay retry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum RtcSignalPayload {
-    Offer { sdp: String },
-    Answer { sdp: String },
-    IceCandidate { candidate: IceCandidateInit },
+    Offer {
+        sdp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u8>,
+    },
+    Answer {
+        sdp: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u8>,
+    },
+    IceCandidate {
+        candidate: IceCandidateInit,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +96,9 @@ pub struct TransferStatusEvent {
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The route the bytes really take, sent once the peers are connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<TransferRoute>,
 }
 
 /// Top-level WebSocket event envelope aligned with `docs/contracts.md`.

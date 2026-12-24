@@ -4,9 +4,9 @@ import { FolderOpen, PanelsTopLeft, X } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import type { ConnectionPerson } from '../../lib/demo';
-import { formatBytes, formatEta, formatSpeed } from '../../lib/format';
+import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import { isTauriRuntime, openFileLocation, toggleMainWindow } from '../../lib/platform';
-import { useCourierStore, type PillMode } from '../../state/courier-store';
+import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
 import { SlidingNumber } from '../effects/sliding-number';
 import {
   AirmailProgress,
@@ -16,6 +16,7 @@ import {
   OnlineDot,
   percentOf,
   Postmark,
+  RouteTag,
   Stamp,
   useFilePicker,
   VerdictMark,
@@ -182,17 +183,23 @@ function TransferringView() {
   if (!transfer) return null;
   const percent = percentOf(transfer);
   const outgoing = transfer.direction === 'outgoing';
+  const moving = transfer.state === 'transferring';
   const waiting =
     transfer.state === 'pending'
-      ? `Waiting for ${transfer.peer} to accept`
+      ? transfer.route === 'offline'
+        ? 'Sealing it for when they are back'
+        : `Waiting for ${transfer.peer} to accept`
       : transfer.state === 'accepted'
-        ? 'Connecting'
+        ? transfer.route === 'relay'
+          ? 'No direct way through. Trying the relay'
+          : 'Connecting'
         : null;
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-3">
         <Stamp name={transfer.peer} size={38} />
         <FileSummary name={transfer.fileName} detail={`${outgoing ? 'To' : 'From'} ${transfer.peer}`} />
+        {moving && <RouteTag route={transfer.route} />}
         <span className="flex items-baseline text-[26px] font-bold tracking-tight">
           <SlidingNumber value={percent} />
           <span className="text-[15px]">%</span>
@@ -221,7 +228,7 @@ function IncomingView() {
         <div className="flex items-center gap-3 rounded-2xl bg-raised p-3">
           <Stamp name={item.from} size={42} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] text-ink-2">{item.from} is sending</span>
+            <span className="block truncate text-[13px] text-ink-2">{item.from} {item.waiting ? 'left you this' : 'is sending'}</span>
             <span className="block truncate font-semibold">{item.fileName}</span>
             <span className="block text-[13px] text-ink-2">{formatBytes(item.fileSize)}</span>
           </span>
@@ -241,22 +248,29 @@ function IncomingView() {
 
 function DeliveredView() {
   const store = useCourierStore();
-  const transfer = store.transfers.find((item) => item.state === 'completed');
+  const transfer = store.settledTransfer;
   if (!transfer) return null;
   const incoming = transfer.direction === 'incoming';
+  const held = isHeld(transfer);
   return (
     <div className="flex items-center gap-4">
       <span className="relative text-ok">
-        <Postmark word={incoming ? 'RECEIVED' : 'DELIVERED'} size={76} />
+        <Postmark word={held ? 'ON HOLD' : incoming ? 'RECEIVED' : 'DELIVERED'} size={76} />
         <span className="absolute -bottom-1 left-13">
           <VerdictMark tone="good" size={28} />
         </span>
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate font-semibold">{transfer.fileName}</p>
-        <p className="truncate text-[13px] text-ink-2">
-          {incoming ? 'From' : 'To'} {transfer.peer}
-        </p>
+        {held ? (
+          <p className="text-[13px] text-ink-2">
+            {transfer.peer} gets it when they are back, until {formatDay(transfer.heldUntil!)}.
+          </p>
+        ) : (
+          <p className="truncate text-[13px] text-ink-2">
+            {incoming ? 'From' : 'To'} {transfer.peer}
+          </p>
+        )}
         {transfer.path && (
           <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
             <FolderOpen size={15} /> Show file

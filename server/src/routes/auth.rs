@@ -377,6 +377,15 @@ pub async fn revoke_device(
                 .sessions
                 .delete_sessions_for_device(&device_id)
                 .await;
+            // Nothing new may be sealed for a device that was signed out here.
+            if let Err(err) = state
+                .offline
+                .store
+                .remove_device_keys(&user_id, &device_id)
+                .await
+            {
+                eprintln!("offline: could not remove a device's key: {err}");
+            }
             (StatusCode::OK, Json(json!({ "revoked": true }))).into_response()
         }
         Ok(false) => (

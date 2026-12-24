@@ -2,15 +2,18 @@ use std::{net::SocketAddr, sync::Arc};
 
 use courier_server::{
     auth::SessionStoreAuth,
+    blob::{BlobStore, S3BlobStore},
     build_router_with_state,
     config::ServerConfig,
     email::{EmailSender, NoopEmailSender, ResendEmailSender},
     ice::EnvIceServerProvider,
+    offline::{self, Offline},
     store::{
         accounts::{InMemoryAccountStore, InMemorySessionStore, PostgresAccountStore, SessionStore},
         connections::{
             InMemoryConnectionStore, PostgresConnectionStore, StoreConnectionPolicy,
         },
+        offline::{InMemoryOfflineStore, OfflineStore, PostgresOfflineStore},
         signaling::{InMemorySignalingStore, RedisSignalingStore, SignalingStore},
         transfers::{InMemoryTransferRepository, PostgresTransferRepository, TransferRepository},
     },
@@ -51,6 +54,27 @@ async fn main() {
         None => {
             eprintln!("warning: DATABASE_URL not set; using in-memory transfer repository");
             Arc::new(InMemoryTransferRepository::new())
+        }
+    };
+
+    let offline_store: Arc<dyn OfflineStore> = match cfg.database_url.as_deref() {
+        Some(url) => {
+            let store = PostgresOfflineStore::connect(url)
+                .await
+                .expect("failed to connect offline store to DATABASE_URL");
+            store
+                .run_migrations()
+                .await
+                .expect("failed to run offline schema migrations");
+            Arc::new(store)
+        }
+        None => Arc::new(InMemoryOfflineStore::new()),
+    };
+    let blobs: Option<Arc<dyn BlobStore>> = match cfg.s3 {
+        Some(s3) => Some(Arc::new(S3BlobStore::new(s3).expect("bad S3_* settings"))),
+        None => {
+            eprintln!("warning: S3_* not set; files cannot wait for people who are offline");
+            None
         }
     };
 
@@ -120,7 +144,23 @@ async fn main() {
         signaling,
         transfers,
         services,
-    );
+    )
+    .with_offline(Offline {
+        store: offline_store,
+        blobs,
+        max_file_bytes: cfg.offline_max_file_mb * 1024 * 1024,
+    });
+
+    let sweeping = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(offline::SWEEP_EVERY);
+        loop {
+            every.tick().await;
+            if let Err(err) = offline::sweep(&sweeping, offline::now_ms()).await {
+                eprintln!("offline: sweep failed, will try again: {err}");
+            }
+        }
+    });
 
     let app = build_router_with_state(state);
     let addr = SocketAddr::from(([0, 0, 0, 0], cfg.server_port));

@@ -40,6 +40,32 @@ export async function fetchIceServers(
   return payload.ice_servers;
 }
 
+/** Whether there is a TURN server to fall back to. */
+export function hasRelay(iceServers: IceServerEntry[]): boolean {
+  return iceServers.some((server) => [server.urls].flat().some((url) => /^turns?:/i.test(url)));
+}
+
+/**
+ * How the connection really runs, read from the pair of addresses in use.
+ * `null` while the browser cannot tell.
+ */
+export function routeFromStats(stats: Map<string, unknown> | RTCStatsReport): 'direct' | 'relay' | null {
+  type Entry = Record<string, unknown> & { type?: string };
+  const byId = new Map<string, Entry>();
+  (stats as Map<string, unknown>).forEach((entry, id) => byId.set(id, entry as Entry));
+  const entries = [...byId.values()];
+  const chosen = entries.find((entry) => entry.type === 'transport' && entry.selectedCandidatePairId);
+  const pair =
+    byId.get(String(chosen?.selectedCandidatePairId)) ??
+    // Firefox marks the pair itself. Older WebKit says neither.
+    entries.find((entry) => entry.type === 'candidate-pair' && entry.selected) ??
+    entries.find((entry) => entry.type === 'candidate-pair' && entry.nominated && entry.state === 'succeeded');
+  if (!pair) return null;
+  const ends = [pair.localCandidateId, pair.remoteCandidateId].map((id) => byId.get(String(id))?.candidateType);
+  if (ends.every((type) => type === undefined)) return null;
+  return ends.includes('relay') ? 'relay' : 'direct';
+}
+
 export function buildRtcConfiguration(
   iceServers: IceServerEntry[],
   overrides?: Omit<RTCConfiguration, 'iceServers'>,

@@ -24,3 +24,8 @@ export function fileNameFromPath(path: string): string {
   const parts = path.split(/[/\\]/);
   return parts[parts.length - 1] || path;
 }
+
+/** "31 Dec", in the order this computer uses. */
+export function formatDay(ms: number): string {
+  return new Date(ms).toLocaleDateString([], { day: 'numeric', month: 'short' });
+}

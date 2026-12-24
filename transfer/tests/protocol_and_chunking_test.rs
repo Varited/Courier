@@ -111,6 +111,7 @@ fn signaling_events_round_trip_with_contract_json_names() {
         to_user: Some("bob".into()),
         payload: RtcSignalPayload::Offer {
             sdp: "v=0\r\n".into(),
+            attempt: None,
         },
     });
     let sig_json = serde_json::to_value(&sig).unwrap();
@@ -124,8 +125,25 @@ fn signaling_events_round_trip_with_contract_json_names() {
         total_bytes: Some(42),
         error: None,
         reason: Some("abort".into()),
+        route: None,
     });
     let status_json = serde_json::to_value(&status).unwrap();
     assert_eq!(status_json["event"], "transfer:status");
     assert_eq!(status_json["data"]["state"], "cancelled");
+}
+
+#[test]
+fn the_relay_retry_and_the_real_route_survive_the_wire() {
+    let offer = r#"{"event":"rtc:signal","data":{"transfer_id":"t","payload":{"type":"offer","sdp":"v=0","attempt":2}}}"#;
+    let event: SignalingEvent = serde_json::from_str(offer).unwrap();
+    assert_eq!(serde_json::to_string(&event).unwrap(), offer);
+
+    let status = r#"{"event":"transfer:status","data":{"transfer_id":"t","state":"transferring","bytes_transferred":0,"route":"relay"}}"#;
+    let event: SignalingEvent = serde_json::from_str(status).unwrap();
+    assert_eq!(serde_json::to_string(&event).unwrap(), status);
+
+    // Older apps send neither.
+    let plain = r#"{"event":"rtc:signal","data":{"transfer_id":"t","payload":{"type":"answer","sdp":"v=0"}}}"#;
+    let event: SignalingEvent = serde_json::from_str(plain).unwrap();
+    assert_eq!(serde_json::to_string(&event).unwrap(), plain);
 }

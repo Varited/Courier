@@ -1,4 +1,4 @@
-import { isRunning, useCourierStore } from '../../state/courier-store';
+import { isHeld, isRunning, useCourierStore } from '../../state/courier-store';
 import { Group, Page } from './Page';
 import { InboxRow, TransferRow } from './rows';
 
@@ -19,7 +19,8 @@ export function InboxScreen() {
 export function TransfersScreen() {
   const { transfers } = useCourierStore();
   const running = transfers.filter(isRunning);
-  const finished = transfers.filter((item) => !isRunning(item));
+  const held = transfers.filter(isHeld);
+  const finished = transfers.filter((item) => !isRunning(item) && !isHeld(item));
   return (
     <Page title="Transfers">
       {transfers.length === 0 && (
@@ -28,6 +29,13 @@ export function TransfersScreen() {
       {running.length > 0 && (
         <Group title="In the air">
           {running.map((item) => (
+            <TransferRow key={item.id} item={item} />
+          ))}
+        </Group>
+      )}
+      {held.length > 0 && (
+        <Group title="On hold for them">
+          {held.map((item) => (
             <TransferRow key={item.id} item={item} />
           ))}
         </Group>

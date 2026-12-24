@@ -21,6 +21,7 @@ async fn signaling_store_buffers_and_drains_signals_and_tracks_presence() {
             "alice",
             &RtcSignalPayload::Offer {
                 sdp: "v=0\r\noffer".into(),
+                attempt: None,
             },
         )
         .await
@@ -62,6 +63,7 @@ async fn transfer_repository_persists_metadata_and_audit_events() {
         total_bytes: Some(8192),
         error: None,
         reason: None,
+        route: Some(TransferRoute::Relay),
     })
     .await
     .unwrap();
@@ -73,6 +75,7 @@ async fn transfer_repository_persists_metadata_and_audit_events() {
         total_bytes: Some(8192),
         error: None,
         reason: Some("aborted".into()),
+        route: None,
     })
     .await
     .unwrap();
@@ -80,6 +83,7 @@ async fn transfer_repository_persists_metadata_and_audit_events() {
     let fetched = repo.get_transfer("tr-audit-1").await.unwrap().unwrap();
     assert_eq!(fetched.state, TransferState::Cancelled);
     assert_eq!(fetched.bytes_transferred, 1024);
+    assert_eq!(fetched.route, TransferRoute::Relay);
 
     let events = repo.list_events("tr-audit-1").await.unwrap();
     assert_eq!(events.len(), 3); // pending (created) + accepted + cancelled

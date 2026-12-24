@@ -6,7 +6,14 @@ export interface WebSocketSignalingOptions {
   webSocketFactory?: (url: string) => WebSocket;
   onError?: (error: Error) => void;
   onClose?: (event: CloseEvent) => void;
+  /** Runs every time the socket opens, reconnections included. */
+  onOpen?: () => void;
+  /** Keep trying to get back whenever the connection is lost. */
+  reconnect?: boolean;
 }
+
+const RETRY_FIRST_MS = 1000;
+const RETRY_LONGEST_MS = 30_000;
 
 /**
  * Converts an HTTP(S) Courier API base URL into the `/ws?token=...` WebSocket URL.
@@ -29,13 +36,21 @@ export class WebSocketSignalingClient implements SignalingTransport {
   private readonly onClose?: (event: CloseEvent) => void;
   private readonly handlers = new Set<(message: SignalingEnvelope) => void>();
   private readonly outboundQueue: string[] = [];
+  private readonly onOpen?: () => void;
+  private readonly reconnect: boolean;
   private socket: WebSocket | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+  private retryMs = RETRY_FIRST_MS;
+  private closed = false;
 
   constructor(options: WebSocketSignalingOptions) {
     this.url = buildSignalingWsUrl(options.baseUrl, options.authToken);
     this.wsFactory = options.webSocketFactory ?? ((url) => new WebSocket(url));
     this.onError = options.onError;
     this.onClose = options.onClose;
+    this.onOpen = options.onOpen;
+    this.reconnect = options.reconnect ?? false;
+    if (this.reconnect) globalThis.addEventListener?.('online', this.retryNow);
   }
 
   connect(): Promise<void> {
@@ -50,7 +65,9 @@ export class WebSocketSignalingClient implements SignalingTransport {
 
       ws.onopen = () => {
         settled = true;
+        this.retryMs = RETRY_FIRST_MS;
         this.flushQueue();
+        this.onOpen?.();
         resolve();
       };
 
@@ -79,8 +96,9 @@ export class WebSocketSignalingClient implements SignalingTransport {
       };
 
       ws.onclose = (event: CloseEvent) => {
-        this.socket = null;
+        if (this.socket === ws) this.socket = null;
         this.onClose?.(event);
+        this.retryLater();
         if (!settled) {
           settled = true;
           reject(new Error(`WebSocket closed before opening (code ${event.code})`));
@@ -105,7 +123,24 @@ export class WebSocketSignalingClient implements SignalingTransport {
     };
   }
 
+  private readonly retryNow = () => {
+    if (this.closed || this.socket) return;
+    clearTimeout(this.retryTimer);
+    void this.connect().catch(() => undefined);
+  };
+
+  private retryLater(): void {
+    if (!this.reconnect || this.closed) return;
+    clearTimeout(this.retryTimer);
+    // Not all at the same moment, when it was the server that went away.
+    this.retryTimer = setTimeout(this.retryNow, this.retryMs * (0.75 + Math.random() / 2));
+    this.retryMs = Math.min(RETRY_LONGEST_MS, this.retryMs * 2);
+  }
+
   close(): void {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    if (this.reconnect) globalThis.removeEventListener?.('online', this.retryNow);
     this.outboundQueue.length = 0;
     this.handlers.clear();
     if (this.socket) {

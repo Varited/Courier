@@ -8,3 +8,5 @@ export * from './reassembly';
 export * from './progress';
 export * from './controller';
 export * from './live';
+export * from './offline';
+export * from './seal';

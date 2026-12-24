@@ -1,4 +1,4 @@
-use crate::ice::IceServerConfig;
+use crate::{blob::S3Config, ice::IceServerConfig, offline::DEFAULT_MAX_FILE_MB};
 
 /// Runtime configuration loaded from environment variables defined in `.env.example`.
 #[derive(Debug, Clone)]
@@ -10,6 +10,9 @@ pub struct ServerConfig {
     pub resend_api_key: Option<String>,
     pub dev_skip_email_verify: bool,
     pub ice: IceServerConfig,
+    /// `None` unless every `S3_*` variable is set.
+    pub s3: Option<S3Config>,
+    pub offline_max_file_mb: u64,
 }
 
 impl ServerConfig {
@@ -37,8 +40,22 @@ impl ServerConfig {
                 turn_username: non_empty_env("TURN_USERNAME"),
                 turn_password: non_empty_env("TURN_PASSWORD"),
             },
+            s3: s3_from_env(),
+            offline_max_file_mb: non_empty_env("OFFLINE_MAX_FILE_MB")
+                .and_then(|raw| raw.parse().ok())
+                .unwrap_or(DEFAULT_MAX_FILE_MB),
         }
     }
+}
+
+fn s3_from_env() -> Option<S3Config> {
+    Some(S3Config {
+        endpoint: non_empty_env("S3_ENDPOINT")?,
+        region: non_empty_env("S3_REGION")?,
+        bucket: non_empty_env("S3_BUCKET")?,
+        access_key: non_empty_env("S3_ACCESS_KEY")?,
+        secret_key: non_empty_env("S3_SECRET_KEY")?,
+    })
 }
 
 /// Resolves the HTTP listen port: `SERVER_PORT` > `PORT` > `8080`.

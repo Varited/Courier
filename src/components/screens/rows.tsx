@@ -1,10 +1,10 @@
-import { CircleCheck, CircleX, FolderOpen, X } from 'lucide-react';
-import { formatBytes, formatEta, formatSpeed } from '../../lib/format';
+import { CircleCheck, CircleX, FolderOpen, Undo2, X } from 'lucide-react';
+import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/demo';
 import { openFileLocation } from '../../lib/platform';
 import type { TransferState } from '../../lib/transfer/types';
-import { isRunning, useCourierStore } from '../../state/courier-store';
-import { AirmailProgress, Button, Envelope, FileSummary, percentOf } from '../ui';
+import { isHeld, isRunning, useCourierStore } from '../../state/courier-store';
+import { AirmailProgress, Button, Envelope, FileSummary, percentOf, RouteTag } from '../ui';
 
 const OUTCOME: Record<TransferState, string> = {
   pending: 'Waiting for an answer',
@@ -24,7 +24,7 @@ export function InboxRow({ item }: { item: InboxItem }) {
   return (
     <div className="flex items-center gap-3 py-3">
       <Envelope width={40} />
-      <FileSummary name={item.fileName} detail={`${item.from}, ${formatBytes(item.fileSize)}`} />
+      <FileSummary name={item.fileName} detail={`${item.from}, ${formatBytes(item.fileSize)}${item.waiting ? ', left while you were away' : ''}`} />
       <Button small kind="quiet" onClick={() => store.declineIncoming(item)}>
         Decline
       </Button>
@@ -39,6 +39,9 @@ export function TransferRow({ item }: { item: TransferItem }) {
   const store = useCourierStore();
   const percent = percentOf(item);
   const running = isRunning(item);
+  const held = isHeld(item);
+  // Until bytes move, or a fallback was needed, a route is only a guess.
+  const routeKnown = item.state === 'transferring' || item.state === 'completed' || item.route !== 'direct';
   return (
     <div className="py-3">
       <div className="flex items-center gap-3">
@@ -47,6 +50,7 @@ export function TransferRow({ item }: { item: TransferItem }) {
           name={item.fileName}
           detail={`${item.direction === 'outgoing' ? 'To' : 'From'} ${item.peer}, ${formatBytes(item.fileSize)}`}
         />
+        {routeKnown && <RouteTag route={item.route} />}
         {item.state === 'completed' && item.path && (
           <Button small kind="quiet" onClick={() => void openFileLocation(item.path!)}>
             <FolderOpen size={15} /> Show file
@@ -55,6 +59,10 @@ export function TransferRow({ item }: { item: TransferItem }) {
         {running ? (
           <Button small kind="quiet" aria-label={`Cancel ${item.fileName}`} onClick={store.cancelTransfer}>
             <X size={15} /> Cancel
+          </Button>
+        ) : held ? (
+          <Button small kind="quiet" aria-label={`Take back ${item.fileName}`} onClick={() => store.takeBack(item)}>
+            <Undo2 size={15} /> Take back
           </Button>
         ) : (
           <span
@@ -68,6 +76,13 @@ export function TransferRow({ item }: { item: TransferItem }) {
           </span>
         )}
       </div>
+      {held && (
+        <p className="num mt-1.5 pl-13 text-[13px] text-ink-2">
+          {item.state === 'pending'
+            ? `Waits for ${item.peer} until ${formatDay(item.heldUntil!)}`
+            : `${item.peer} is downloading it`}
+        </p>
+      )}
       {running && (
         <div className="mt-2.5">
           <AirmailProgress percent={percent} label={`${item.fileName} progress`} />

@@ -1,5 +1,6 @@
 import { DirectTransferController } from './controller';
 import { fetchIceServers } from './ice';
+import { OfflineDelivery } from './offline';
 import { WebSocketSignalingClient } from './signaling';
 
 export interface LiveTransferHandle {
@@ -33,11 +34,22 @@ export function createLiveTransferController(
     return null;
   }
 
-  const signaling = new WebSocketSignalingClient({ baseUrl, authToken });
+  const offline = new OfflineDelivery({ userId });
+  const signaling = new WebSocketSignalingClient({
+    baseUrl,
+    authToken,
+    reconnect: true,
+    onOpen: () => {
+      offline.register().catch((err) => {
+        console.warn('[courier] files cannot wait for this device yet:', err);
+      });
+    },
+  });
   const controller = new DirectTransferController({
     userId,
     signaling,
     fetchIceServers: () => fetchIceServers({ baseUrl, authToken }),
+    offline,
   });
 
   void signaling.connect().catch((err) => {
