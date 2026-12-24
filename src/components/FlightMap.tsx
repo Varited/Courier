@@ -13,7 +13,7 @@ import {
   type Point,
 } from '../lib/flight';
 import { pickFile } from '../lib/useFileDrag';
-import { useCourierStore } from '../state/courier-store';
+import { isHeld, useCourierStore } from '../state/courier-store';
 import { Envelope, OnlineDot, Postmark, Stamp, useFilePicker } from './ui';
 
 function useSize() {
@@ -189,7 +189,7 @@ export function FlightMap() {
   const more = store.connections.length - people.length;
   const { verdict } = store;
   const judged = verdict && store.transfers.find((item) => item.id === verdict.transferId);
-  const delivered = verdict?.tone === 'good' ? judged : null;
+  const delivered = judged && verdict?.tone === 'good' && !isHeld(judged) ? judged : null;
 
   return (
     <div ref={ref} className="absolute inset-0" data-testid="flight-map">

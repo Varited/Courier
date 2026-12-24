@@ -1,7 +1,9 @@
+import { Mailbox, MoveRight, Waypoints } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { useCallback, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
 import type { SelectedFile, TransferItem } from '../lib/demo';
+import type { TransferRoute } from '../lib/transfer/types';
 
 /* ---------- Buttons ---------- */
 
@@ -159,6 +161,24 @@ export function AirmailProgress({ percent, label }: { percent: number; label: st
 }
 
 /* ---------- Delivered is a postmark ---------- */
+
+const ROUTES = {
+  direct: { label: 'Direct', Icon: MoveRight, title: 'Straight from one computer to the other' },
+  relay: { label: 'Relay', Icon: Waypoints, title: 'Through a relay server, which cannot read it' },
+  offline: { label: 'Offline', Icon: Mailbox, title: 'Sealed on the server until they are back' },
+} as const;
+
+/** Which way a file travels. */
+export function RouteTag({ route }: { route: TransferRoute }) {
+  const { label, Icon, title } = ROUTES[route];
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-[12px] font-medium text-ink-2" title={title}>
+      <Icon size={14} aria-hidden="true" />
+      <span className="sr-only">Route: </span>
+      {label}
+    </span>
+  );
+}
 
 export function Postmark({ word, size = 92 }: { word: string; size?: number }) {
   const id = useId();

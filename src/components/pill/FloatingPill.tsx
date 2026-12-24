@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { resizePillWindow, shapePillGlass, startWindowDrag } from '../../lib/platform';
 import { useShell } from '../../lib/useShell';
-import { useCourierStore, type PillMode } from '../../state/courier-store';
+import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
 import { CourierMark } from '../CourierMark';
 import { TextMorph } from '../effects/text-morph';
 import { OnlineDot, percentOf } from '../ui';
@@ -62,7 +62,7 @@ function Ring({ percent }: { percent: number }) {
   );
 }
 
-function titleFor(mode: PillMode, incoming: boolean): string {
+function titleFor(mode: PillMode, incoming: boolean, held: boolean): string {
   switch (mode) {
     case 'drop':
       return 'Drop it';
@@ -73,6 +73,7 @@ function titleFor(mode: PillMode, incoming: boolean): string {
     case 'incoming':
       return 'For you';
     case 'delivered':
+      if (held) return 'On hold';
       return incoming ? 'Received' : 'Delivered';
     case 'notice':
       return 'Heads up';
@@ -165,7 +166,7 @@ export function FloatingPill() {
 
   const incomingFile =
     mode === 'delivered'
-      ? store.transfers.find((item) => item.state === 'completed')?.direction === 'incoming'
+      ? store.settledTransfer?.direction === 'incoming'
       : transfer?.direction === 'incoming';
   const notched = style === 'notch';
   // On a taskbar the pill grows upwards, so its bar is the bottom row.
@@ -243,7 +244,7 @@ export function FloatingPill() {
         >
           <span className="flex min-w-0 items-center gap-2">
             {(!open || !notched) && <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />}
-            {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile)}</TextMorph>}
+            {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile, !!store.settledTransfer && isHeld(store.settledTransfer))}</TextMorph>}
           </span>
           {!open && (
             <motion.span

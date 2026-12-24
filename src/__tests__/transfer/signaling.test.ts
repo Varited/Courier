@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
   buildSignalingWsUrl,
   WebSocketSignalingClient,
@@ -143,5 +143,79 @@ describe('WebSocketSignalingClient', () => {
     ws.onmessage?.({ data: '{not-valid-json' });
     expect(onError).toHaveBeenCalledTimes(1);
     client.close();
+  });
+});
+
+describe('getting back after the connection is lost', () => {
+  afterEach(() => void vi.useRealTimers());
+
+  const setup = (reconnect = true) => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    const onOpen = vi.fn();
+    const client = new WebSocketSignalingClient({
+      baseUrl: 'https://courier.test',
+      authToken: 'jwt',
+      reconnect,
+      onOpen,
+      webSocketFactory: (url) => new FakeWebSocket(url) as unknown as WebSocket,
+    });
+    const sockets = FakeWebSocket.instances;
+    void client.connect().catch(() => undefined);
+    return { client, sockets, onOpen, newest: () => sockets[sockets.length - 1] };
+  };
+
+  it('tries again, more and more slowly, and starts afresh once it worked', async () => {
+    const { sockets, newest, onOpen, client } = setup();
+    newest().open();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    const waits: number[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const before = sockets.length;
+      newest().close();
+      let waited = 0;
+      while (sockets.length === before) {
+        await vi.advanceTimersByTimeAsync(250);
+        waited += 250;
+      }
+      waits.push(waited);
+    }
+    expect(waits[0]).toBeLessThanOrEqual(1500);
+    expect(waits[3]).toBeGreaterThan(waits[0]);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(37_750);
+
+    // What was said meanwhile is not lost.
+    client.send({ event: 'transfer:response', data: { transfer_id: 't', accepted: true } });
+    newest().open();
+    expect(newest().sent).toHaveLength(1);
+    expect(onOpen).toHaveBeenCalledTimes(2);
+    const count = sockets.length;
+    newest().close();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(sockets).toHaveLength(count + 1);
+    client.close();
+  });
+
+  it('tries at once when the computer is online again', async () => {
+    const { sockets, newest, client } = setup();
+    newest().open();
+    newest().close();
+    window.dispatchEvent(new Event('online'));
+    expect(sockets).toHaveLength(2);
+    client.close();
+  });
+
+  it('stays away after close, and when nobody asked for it', async () => {
+    const closed = setup();
+    closed.newest().open();
+    closed.client.close();
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(closed.sockets).toHaveLength(1);
+    const plain = setup(false);
+    plain.newest().open();
+    plain.newest().close();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(plain.sockets).toHaveLength(1);
   });
 });

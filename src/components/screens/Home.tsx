@@ -27,7 +27,7 @@ export function HomeScreen() {
           <p className="mt-3 max-w-72 text-[15px] text-ink-2">
             {alone
               ? 'Look them up by their exact username. Once they accept, they appear here.'
-              : 'They choose whether to accept it. Nothing moves until they do.'}
+              : 'They choose whether to accept it. If they are away, it can wait for them, sealed, for 7 days.'}
           </p>
           {alone && (
             <Button
