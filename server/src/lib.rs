@@ -20,6 +20,25 @@ pub struct HealthResponse {
     pub service: &'static str,
 }
 
+#[derive(Serialize)]
+pub struct RootInfoResponse {
+    pub status: &'static str,
+    pub service: &'static str,
+    pub health: &'static str,
+    pub api_base: &'static str,
+    pub ws: &'static str,
+}
+
+async fn root() -> Json<RootInfoResponse> {
+    Json(RootInfoResponse {
+        status: "ok",
+        service: "courier-server",
+        health: "/health",
+        api_base: "/api/v1",
+        ws: "/ws",
+    })
+}
+
 async fn health() -> Json<HealthResponse> {
     Json(HealthResponse {
         status: "ok",
@@ -48,6 +67,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/transfers/:id", get(routes::get_transfer_detail));
 
     Router::new()
+        .route("/", get(root))
         .route("/health", get(health))
         .route("/ws", get(ws::ws_handler))
         .nest("/api/v1", api_v1)
