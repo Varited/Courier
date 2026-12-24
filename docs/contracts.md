@@ -27,15 +27,23 @@ Events emitted to frontend:
 
 ### REST Endpoints (Base: `/api/v1`)
 - `GET /health` → `200 { status: "ok", service: "courier-server" }` *(also served at root `/health`)*
-- `POST /auth/register` → `{ email, username, password }`
-- `POST /auth/login` → `{ email, password, device_name }`
-- `GET /users/lookup?username=<exact>` → exact username match only
-- `POST /connections/request` → `{ username }`
-- `POST /connections/:id/respond` → `{ accept: boolean }`
-- `POST /connections/:id/block` → blocks user server-side
+- `POST /auth/register` → `201 { email, username, password }` → `201 { user, verification_sent, dev_token? }`
+- `POST /auth/verify` → `{ email, token }` → `200 { user }` *(email verification; skipped when `DEV_SKIP_EMAIL_VERIFY=true`)*
+- `POST /auth/login` → `{ email, password, device_name? }` → `200 { token, user, device, expires_at_ms }` *(7-day JWT bound to a server-side session)*
+- `POST /auth/logout` → revokes the presented session token
+- `GET /devices` → `200 { devices: Device[] }` *(authenticated)*
+- `DELETE /devices/:id` → `200 { revoked: true }` *(owner only; also kills that device's sessions)*
+- `GET /users/lookup?username=<exact>` → exact username match only *(404 when blocked either direction)*
+- `GET /connections` → `200 { connections, incoming, outgoing }` *(each item includes `peer_id` + `peer_username`)*
+- `POST /connections/request` → `{ username }` → `201 { connection }`
+- `POST /connections/:id/respond` → `{ accept: boolean }` → `200 { connection }` *(recipient only)*
+- `POST /connections/:id/block` → blocks the other participant server-side *(dissolves the connection)*
+- `DELETE /connections/:id` → `200 { removed: true }` *(either participant)*
 - `GET /rtc/ice-servers` → `200 { ice_servers: [{ urls: string | string[], username?: string, credential?: string }], ttl_seconds?: number }` *(requires auth)*
 - `GET /transfers` → `200 { transfers: TransferRecord[] }` *(authenticated user's sent/received transfers)*
 - `GET /transfers/:id` → `200 { transfer: TransferRecord, events: TransferAuditEvent[] }` *(participant only)*
+
+**Server-side enforcement:** every transfer path checks `ConnectionPolicy` against the `connections`/`blocks` tables — only **accepted, unblocked** pairs may exchange `transfer:request` / `rtc:signal`. Errors: `400` validation, `401` bad/absent credentials, `403` not-verified/wrong-party, `404` unknown or hidden, `409` conflict.
 
 ### WebSocket Events (`/ws`)
 Authenticate with `Authorization: Bearer <jwt>` header (or `?token=<jwt>` query param for browser WebSocket APIs). All transfer messages enforce sender/recipient connection & block checks server-side.

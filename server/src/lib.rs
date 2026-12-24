@@ -1,18 +1,22 @@
 use std::sync::Arc;
 
-use axum::{routing::get, Json, Router};
+use axum::{
+    routing::{delete, get, post},
+    Json, Router,
+};
 use serde::Serialize;
 use tower_http::cors::CorsLayer;
 
 pub mod auth;
 pub mod config;
+pub mod email;
 pub mod ice;
 pub mod routes;
 pub mod state;
 pub mod store;
 pub mod ws;
 
-pub use state::AppState;
+pub use state::{AppState, Services};
 
 #[derive(Serialize)]
 pub struct HealthResponse {
@@ -62,6 +66,24 @@ pub fn build_router() -> Router {
 pub fn build_router_with_state(state: AppState) -> Router {
     let api_v1 = Router::new()
         .route("/health", get(health))
+        // accounts & sessions
+        .route("/auth/register", post(routes::auth::register))
+        .route("/auth/verify", post(routes::auth::verify))
+        .route("/auth/login", post(routes::auth::login))
+        .route("/auth/logout", post(routes::auth::logout))
+        .route("/devices", get(routes::auth::list_devices))
+        .route("/devices/:id", delete(routes::auth::revoke_device))
+        // people & connections (server-side permission enforced)
+        .route("/users/lookup", get(routes::connections::lookup_user))
+        .route("/connections", get(routes::connections::list_connections))
+        .route("/connections/request", post(routes::connections::request_connection))
+        .route(
+            "/connections/:id/respond",
+            post(routes::connections::respond_connection),
+        )
+        .route("/connections/:id/block", post(routes::connections::block_connection))
+        .route("/connections/:id", delete(routes::connections::remove_connection))
+        // transfers & signaling
         .route("/rtc/ice-servers", get(routes::get_ice_servers))
         .route("/transfers", get(routes::list_transfers))
         .route("/transfers/:id", get(routes::get_transfer_detail));

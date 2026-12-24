@@ -7,6 +7,8 @@ pub struct ServerConfig {
     pub jwt_secret: Option<String>,
     pub database_url: Option<String>,
     pub redis_url: Option<String>,
+    pub resend_api_key: Option<String>,
+    pub dev_skip_email_verify: bool,
     pub ice: IceServerConfig,
 }
 
@@ -24,6 +26,11 @@ impl ServerConfig {
             jwt_secret: non_empty_env("JWT_SECRET"),
             database_url: non_empty_env("DATABASE_URL"),
             redis_url: non_empty_env("REDIS_URL"),
+            resend_api_key: non_empty_env("RESEND_API_KEY"),
+            dev_skip_email_verify: matches!(
+                non_empty_env("DEV_SKIP_EMAIL_VERIFY").as_deref(),
+                Some("true") | Some("1") | Some("yes")
+            ),
             ice: IceServerConfig {
                 stun_url: non_empty_env("STUN_URL"),
                 turn_url: non_empty_env("TURN_URL"),

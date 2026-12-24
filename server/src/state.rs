@@ -4,11 +4,40 @@ use tokio::sync::{mpsc, RwLock};
 
 use crate::{
     auth::{ConnectionPolicy, SessionAuth},
+    email::{EmailSender, NoopEmailSender},
     ice::IceServerProvider,
-    store::{signaling::SignalingStore, transfers::TransferRepository},
+    store::{
+        accounts::{AccountStore, InMemoryAccountStore, InMemorySessionStore, SessionStore},
+        connections::{ConnectionStore, InMemoryConnectionStore},
+        signaling::SignalingStore,
+        transfers::TransferRepository,
+    },
 };
 
 pub type WsSender = mpsc::UnboundedSender<String>;
+
+/// Backend services bundled into [`AppState`]. Every field is shareable so
+/// handlers, auth, and the connection policy all observe the same stores.
+#[derive(Clone)]
+pub struct Services {
+    pub accounts: Arc<dyn AccountStore>,
+    pub sessions: Arc<dyn SessionStore>,
+    pub connection_store: Arc<dyn ConnectionStore>,
+    pub email: Arc<dyn EmailSender>,
+    pub dev_skip_email_verify: bool,
+}
+
+impl Default for Services {
+    fn default() -> Self {
+        Self {
+            accounts: Arc::new(InMemoryAccountStore::new()),
+            sessions: Arc::new(InMemorySessionStore::new()),
+            connection_store: Arc::new(InMemoryConnectionStore::new()),
+            email: Arc::new(NoopEmailSender),
+            dev_skip_email_verify: false,
+        }
+    }
+}
 
 /// Shared runtime state injected into Axum REST and WebSocket handlers.
 #[derive(Clone)]
@@ -18,10 +47,13 @@ pub struct AppState {
     pub ice: Arc<dyn IceServerProvider>,
     pub signaling: Arc<dyn SignalingStore>,
     pub transfers: Arc<dyn TransferRepository>,
+    pub services: Services,
     pub hub: Arc<ConnectionHub>,
 }
 
 impl AppState {
+    /// Convenience constructor with default in-memory services (used by
+    /// smoke tests and local dev bootstrapping).
     pub fn new(
         auth: Arc<dyn SessionAuth>,
         connections: Arc<dyn ConnectionPolicy>,
@@ -29,12 +61,32 @@ impl AppState {
         signaling: Arc<dyn SignalingStore>,
         transfers: Arc<dyn TransferRepository>,
     ) -> Self {
+        Self::with_services(
+            auth,
+            connections,
+            ice,
+            signaling,
+            transfers,
+            Services::default(),
+        )
+    }
+
+    /// Full constructor used by `main.rs` (Postgres/Redis-backed) and tests.
+    pub fn with_services(
+        auth: Arc<dyn SessionAuth>,
+        connections: Arc<dyn ConnectionPolicy>,
+        ice: Arc<dyn IceServerProvider>,
+        signaling: Arc<dyn SignalingStore>,
+        transfers: Arc<dyn TransferRepository>,
+        services: Services,
+    ) -> Self {
         Self {
             auth,
             connections,
             ice,
             signaling,
             transfers,
+            services,
             hub: Arc::new(ConnectionHub::default()),
         }
     }

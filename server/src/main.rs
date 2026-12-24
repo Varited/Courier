@@ -1,15 +1,20 @@
 use std::{net::SocketAddr, sync::Arc};
 
 use courier_server::{
-    auth::{AllowAllConnections, JwtSessionAuth},
+    auth::SessionStoreAuth,
     build_router_with_state,
     config::ServerConfig,
+    email::{EmailSender, NoopEmailSender, ResendEmailSender},
     ice::EnvIceServerProvider,
     store::{
+        accounts::{InMemoryAccountStore, InMemorySessionStore, PostgresAccountStore, SessionStore},
+        connections::{
+            InMemoryConnectionStore, PostgresConnectionStore, StoreConnectionPolicy,
+        },
         signaling::{InMemorySignalingStore, RedisSignalingStore, SignalingStore},
         transfers::{InMemoryTransferRepository, PostgresTransferRepository, TransferRepository},
     },
-    AppState,
+    AppState, Services,
 };
 
 #[tokio::main]
@@ -49,14 +54,72 @@ async fn main() {
         }
     };
 
-    eprintln!("warning: using AllowAllConnections policy until Step 2 connection/block DB routes are wired");
+    // Accounts, sessions, and connections: Postgres when configured,
+    // in-memory otherwise (local dev / hackathon demo).
+    let (accounts, sessions, connection_store): (
+        Arc<dyn courier_server::store::accounts::AccountStore>,
+        Arc<dyn SessionStore>,
+        Arc<dyn courier_server::store::connections::ConnectionStore>,
+    ) = match cfg.database_url.as_deref() {
+        Some(url) => {
+            let account_store = PostgresAccountStore::connect(url)
+                .await
+                .expect("failed to connect account store to DATABASE_URL");
+            account_store
+                .run_migrations()
+                .await
+                .expect("failed to run account schema migrations");
+            let conn_store = PostgresConnectionStore::connect(url)
+                .await
+                .expect("failed to connect connection store to DATABASE_URL");
+            conn_store
+                .run_migrations()
+                .await
+                .expect("failed to run connection schema migrations");
+            (
+                Arc::new(account_store.clone()),
+                Arc::new(account_store),
+                Arc::new(conn_store),
+            )
+        }
+        None => {
+            eprintln!("warning: DATABASE_URL not set; using in-memory account/session/connection stores");
+            (
+                Arc::new(InMemoryAccountStore::new()),
+                Arc::new(InMemorySessionStore::new()),
+                Arc::new(InMemoryConnectionStore::new()),
+            )
+        }
+    };
 
-    let state = AppState::new(
-        Arc::new(JwtSessionAuth::new(jwt_secret)),
-        Arc::new(AllowAllConnections),
+    let email: Arc<dyn EmailSender> = match cfg.resend_api_key.as_deref() {
+        Some(key) => Arc::new(ResendEmailSender::new(key)),
+        None => {
+            eprintln!("warning: RESEND_API_KEY not set; verification emails are logged locally");
+            Arc::new(NoopEmailSender)
+        }
+    };
+
+    // Real server-side permission enforcement (replaces AllowAllConnections).
+    let policy = StoreConnectionPolicy::new(connection_store.clone());
+
+    let auth = Arc::new(SessionStoreAuth::new(jwt_secret.clone(), sessions.clone()));
+
+    let services = Services {
+        accounts,
+        sessions,
+        connection_store,
+        email,
+        dev_skip_email_verify: cfg.dev_skip_email_verify,
+    };
+
+    let state = AppState::with_services(
+        auth,
+        Arc::new(policy),
         Arc::new(EnvIceServerProvider::new(cfg.ice)),
         signaling,
         transfers,
+        services,
     );
 
     let app = build_router_with_state(state);
