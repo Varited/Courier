@@ -89,8 +89,17 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
 
   const transfer = store.activeTransfer;
   const percent = transfer ? progressOf(transfer.bytesTransferred, transfer.fileSize) : 0;
-  const speed = transfer ? transfer.fileSize / 8 : 0;
-  const eta = transfer && speed > 0 ? (transfer.fileSize - transfer.bytesTransferred) / speed : null;
+  // Live transfers carry measured throughput from the controller; preview
+  // data falls back to the estimate.
+  const speed = transfer ? (transfer.speedBps ?? transfer.fileSize / 8) : 0;
+  const eta =
+    transfer == null
+      ? null
+      : transfer.etaSeconds != null
+        ? transfer.etaSeconds
+        : speed > 0
+          ? (transfer.fileSize - transfer.bytesTransferred) / speed
+          : null;
 
   const headline = useMemo(() => {
     if (mode === 'drop') return 'Drop to send';

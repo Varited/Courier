@@ -23,6 +23,8 @@ export interface DroppedFile {
   name: string;
   size: number;
   path?: string;
+  /** The real browser `File`, present for HTML5 drops (not native Tauri drops). */
+  file?: File;
 }
 
 /**
@@ -160,5 +162,6 @@ export function readBrowserDrop(event: { dataTransfer?: DataTransfer | null }): 
   return Array.from(list).map((file) => ({
     name: file.name,
     size: file.size,
+    file,
   }));
 }
