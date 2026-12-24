@@ -60,7 +60,7 @@ export function AppShell({
           <div className={`flex items-center gap-3 ${nativeTitlebar && platform === 'macos' ? 'pl-14' : ''}`}>
             <CourierMark />
             <div>
-              <p className="font-[family-name:var(--font-display)] text-xl leading-none">Courier</p>
+              <p className="text-xl font-semibold leading-none">Courier</p>
               <p className="text-[11px] text-[var(--text-muted)]">File transfer for people you know</p>
             </div>
           </div>

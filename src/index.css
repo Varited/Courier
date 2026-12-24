@@ -1,29 +1,33 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Segoe UI", Ubuntu, Cantarell, "Noto Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
-  --color-ink: #07080c;
-  --color-panel: #10131a;
-  --color-raised: #171b24;
-  --color-line: rgba(243, 238, 228, 0.1);
-  --color-cream: #f3eee4;
-  --color-muted: #9b958a;
-  --color-brass: #e4b06a;
-  --color-mint: #79e0c2;
-  --color-rose: #f0a3a0;
+  --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
+  --font-display: Inter, ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #272822;
+  --color-panel: #2d2e27;
+  --color-raised: #3e3d32;
+  --color-line: rgba(248, 248, 242, 0.1);
+  --color-cream: #f8f8f2;
+  --color-muted: #75715e;
+  --color-brass: #e6db74;
+  --color-mint: #a6e22e;
+  --color-rose: #f92672;
 }
 
 :root {
   color-scheme: dark;
-  --bg: #07080c;
-  --bg-elevated: rgba(16, 19, 26, 0.78);
-  --text: #f3eee4;
-  --text-muted: #9b958a;
-  --line: rgba(243, 238, 228, 0.1);
-  --brass: #e4b06a;
-  --mint: #79e0c2;
-  --shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  --bg: #272822;
+  --bg-elevated: #2d2e27;
+  --text: #f8f8f2;
+  --text-muted: #75715e;
+  --line: rgba(248, 248, 242, 0.1);
+  --brass: #e6db74;
+  --mint: #a6e22e;
+  --shadow: none;
+  --island: #111111;
+  --island-text: #f8f8f2;
+  --island-muted: #a1a1a1;
+  --island-line: rgba(255, 255, 255, 0.1);
 }
 
 html.theme-light {
@@ -48,7 +52,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-sans);
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -73,19 +77,16 @@ input {
   position: absolute;
   inset: -20%;
   background:
-    radial-gradient(ellipse at 18% 12%, rgba(228, 176, 106, 0.22), transparent 42%),
-    radial-gradient(ellipse at 86% 8%, rgba(121, 224, 194, 0.16), transparent 38%),
-    radial-gradient(ellipse at 50% 100%, rgba(92, 112, 176, 0.2), transparent 46%);
-  filter: blur(8px);
-  animation: aurora-drift 18s ease-in-out infinite alternate;
-  pointer-events: none;
-}
-
-html.theme-light .aurora-layer {
-  background:
     radial-gradient(ellipse at 18% 12%, rgba(184, 117, 45, 0.18), transparent 42%),
     radial-gradient(ellipse at 86% 8%, rgba(31, 157, 122, 0.14), transparent 38%),
     radial-gradient(ellipse at 50% 100%, rgba(92, 112, 176, 0.12), transparent 46%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+html:not(.theme-light) .aurora-layer,
+html:not(.theme-light) .grain {
+  display: none;
 }
 
 .grain {
@@ -102,119 +103,41 @@ html.theme-light .aurora-layer {
   background: var(--bg-elevated);
   border: 1px solid var(--line);
   box-shadow: var(--shadow);
-  backdrop-filter: blur(22px) saturate(1.3);
 }
 
-.border-beam {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: conic-gradient(
-    from var(--beam-angle, 0deg),
-    transparent 0 62%,
-    rgba(228, 176, 106, 0.95) 72%,
-    rgba(121, 224, 194, 0.95) 82%,
-    transparent 92%
-  );
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: beam-spin 4.8s linear infinite;
-  pointer-events: none;
+html.theme-light .glass {
+  backdrop-filter: blur(22px) saturate(1.3);
 }
 
 .pill-shell {
   position: relative;
   overflow: hidden;
   border-radius: 999px;
+  background: var(--island);
+  color: var(--island-text);
+  border: 1px solid var(--island-line);
+  --text: var(--island-text);
+  --text-muted: var(--island-muted);
+  --line: var(--island-line);
+  --brass: #e6db74;
+  --mint: #a6e22e;
+  --bg-elevated: #1a1a1a;
 }
 
 .pill-shell.is-panel {
   border-radius: 28px;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02)),
-    rgba(12, 14, 20, 0.78);
-  border: 1px solid rgba(243, 238, 228, 0.12);
-  box-shadow:
-    0 10px 40px rgba(0, 0, 0, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(24px) saturate(1.4);
-}
-
-html.theme-light .pill-shell {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.86), rgba(255, 252, 247, 0.7)),
-    rgba(255, 252, 247, 0.8);
-  border-color: rgba(27, 23, 18, 0.1);
 }
 
 .status-orb {
-  box-shadow: 0 0 0 4px rgba(121, 224, 194, 0.12), 0 0 18px rgba(121, 224, 194, 0.55);
-  animation: orb-breathe 2.4s ease-in-out infinite;
-}
-
-.shimmer-text {
-  background: linear-gradient(90deg, var(--text-muted), var(--text), var(--brass), var(--text-muted));
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 2.8s linear infinite;
+  box-shadow: 0 0 0 4px rgba(166, 226, 46, 0.16);
 }
 
 .drop-target {
-  background:
-    linear-gradient(180deg, rgba(228, 176, 106, 0.08), transparent),
-    var(--bg-elevated);
-}
-
-@keyframes aurora-drift {
-  from {
-    transform: translate3d(-2%, -1%, 0) scale(1);
-  }
-  to {
-    transform: translate3d(3%, 2%, 0) scale(1.06);
-  }
-}
-
-@keyframes beam-spin {
-  to {
-    --beam-angle: 360deg;
-  }
-}
-
-@keyframes orb-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 0.9;
-  }
-  50% {
-    transform: scale(1.18);
-    opacity: 1;
-  }
-}
-
-@keyframes shimmer {
-  to {
-    background-position: 220% 0;
-  }
-}
-
-@property --beam-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
+  outline: 1px dashed rgba(230, 219, 116, 0.7);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .aurora-layer,
-  .border-beam,
-  .status-orb,
-  .shimmer-text {
+  .status-orb {
     animation: none !important;
   }
 }

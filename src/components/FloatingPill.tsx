@@ -9,7 +9,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBytes, formatEta, formatSpeed } from '../lib/format';
 import {
   listenNativeFileDrop,
@@ -20,7 +20,6 @@ import {
 } from '../lib/platform';
 import { useCourierStore, type PillMode } from '../state/courier-store';
 import { CourierMark } from './CourierMark';
-import { BorderBeam } from './motion';
 
 const PILL_SIZES: Record<PillMode, { width: number; height: number }> = {
   idle: { width: 320, height: 76 },
@@ -42,12 +41,25 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
   const reduceMotion = useReducedMotion();
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
+  const lastHeight = useRef(PILL_SIZES.idle.height);
+  const modeRef = useRef<PillMode>('idle');
   const mode = store.dragActive ? 'drop' : store.pillMode;
-  const size = PILL_SIZES[mode];
+  modeRef.current = mode;
+  const [panelOpen, setPanelOpen] = useState(mode !== 'idle');
+  const size = PILL_SIZES[mode !== 'idle' ? mode : panelOpen ? 'expanded' : 'idle'];
   const onlineCount = store.connections.filter((person) => person.online).length;
 
   useEffect(() => {
-    void resizePillWindow(size.width, size.height);
+    if (mode !== 'idle') setPanelOpen(true);
+  }, [mode]);
+
+  useEffect(() => {
+    const shrinking = size.height < lastHeight.current;
+    lastHeight.current = size.height;
+    const timer = window.setTimeout(() => {
+      void resizePillWindow(size.width, size.height);
+    }, shrinking ? 160 : 0);
+    return () => window.clearTimeout(timer);
   }, [size.height, size.width]);
 
   useEffect(() => {
@@ -91,11 +103,10 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
   };
 
   return (
-    <motion.div
-      layout
+    <div
       data-testid="floating-pill"
-      className={`relative ${framed ? '' : 'mx-auto'}`}
-      style={{ width: framed ? '100%' : size.width }}
+      className={`relative mx-auto`}
+      style={{ width: framed ? '100%' : size.width, maxWidth: size.width }}
       onDragOver={(event) => {
         event.preventDefault();
         store.setDragActive(true);
@@ -111,16 +122,11 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
         if (files[0]) store.dropFile(files[0]);
       }}
     >
-      <motion.div
-        layout
-        className={`pill-shell ${mode === 'idle' ? '' : 'is-panel'} ${
+      <div
+        className={`pill-shell ${panelOpen || mode !== 'idle' ? 'is-panel' : ''} ${
           mode === 'drop' ? 'drop-target' : ''
         }`}
-        animate={reduceMotion ? undefined : { scale: mode === 'drop' ? 1.03 : 1 }}
-        transition={{ type: 'spring', stiffness: 380, damping: 28 }}
       >
-        <BorderBeam active={mode !== 'idle' || Boolean(store.incoming)} />
-
         <div
           className="flex items-center gap-3 px-3.5 py-2.5"
           onPointerDown={(event) => {
@@ -147,10 +153,10 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
             aria-label="Toggle Courier pill"
           >
             <CourierMark size={30} />
-            <span className="h-2.5 w-2.5 rounded-full bg-[var(--mint)] status-orb" />
+            <span className="h-2.5 w-2.5 rounded-full bg-[#a6e22e] status-orb" />
             <span className="min-w-0">
               <span className="block truncate text-sm font-semibold tracking-tight">{headline}</span>
-              <span className="block truncate text-[11px] text-[var(--text-muted)]">
+              <span className="block truncate text-[11px] text-[#a1a1a1]">
                 {mode === 'idle'
                   ? `${onlineCount} online · drop a file`
                   : 'Courier is ready'}
@@ -158,29 +164,33 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
             </span>
           </button>
           {store.incoming && (
-            <span className="rounded-full bg-[var(--brass)]/20 px-2 py-0.5 text-[10px] font-semibold text-[var(--brass)]">
+            <span className="rounded-full bg-[#e6db74]/15 px-2 py-0.5 text-[10px] font-semibold text-[#e6db74]">
               1 new
             </span>
           )}
         </div>
 
-        <AnimatePresence>
+        <AnimatePresence
+          onExitComplete={() => {
+            if (modeRef.current === 'idle') setPanelOpen(false);
+          }}
+        >
           {mode !== 'idle' && (
             <motion.div
               key={mode}
-              initial={reduceMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={reduceMotion ? undefined : { opacity: 0, y: 6 }}
-              transition={{ duration: 0.22 }}
+              initial={reduceMotion ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={reduceMotion ? undefined : { opacity: 0 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
               className="px-3.5 pb-3.5"
             >
               {mode === 'expanded' && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+                  <div className="flex items-center justify-between text-xs text-[#a1a1a1]">
                     <span>Connections</span>
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 text-[var(--brass)]"
+                      className="inline-flex items-center gap-1 text-[#e6db74]"
                       onClick={() => void toggleMainWindow()}
                     >
                       Open Courier <PanelRightOpen size={13} />
@@ -349,7 +359,7 @@ export function FloatingPill({ framed = false }: { framed?: boolean }) {
             </motion.div>
           )}
         </AnimatePresence>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

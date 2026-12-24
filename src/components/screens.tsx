@@ -20,7 +20,7 @@ export function HomeScreen() {
       <FadeIn className="lg:col-span-2">
         <SpotlightCard className="p-5">
           <p className="text-xs uppercase tracking-[0.22em] text-[var(--text-muted)]">Now</p>
-          <h2 className="mt-2 font-[family-name:var(--font-display)] text-3xl">Ready to send</h2>
+          <h2 className="mt-2 text-3xl font-semibold">Ready to send</h2>
           <p className="mt-2 max-w-xl text-sm text-[var(--text-muted)]">
             Drop a file on the pill, pick a connection, and Courier handles the rest. Preview data is shown until the live backend is connected.
           </p>
