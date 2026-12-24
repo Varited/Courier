@@ -88,6 +88,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
             .await;
     }
 
+    send_presence_snapshot(&state, &user_id, &tx).await;
     offline::offer_waiting(&state, &user_id, &tx).await;
 
     let send_task = tokio::spawn(async move {
@@ -139,6 +140,32 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
     }
 
     send_task.abort();
+}
+
+/// Who is online already. After this, only changes are sent.
+async fn send_presence_snapshot(
+    state: &AppState,
+    user_id: &str,
+    tx: &mpsc::UnboundedSender<String>,
+) {
+    let Ok(lists) = state.services.connection_store.list_for_user(user_id).await else {
+        return;
+    };
+    for connection in lists.accepted {
+        let peer_id = if connection.requester_id == user_id {
+            connection.recipient_id
+        } else {
+            connection.requester_id
+        };
+        let online = state.signaling.is_online(&peer_id).await.unwrap_or(false);
+        let event = SignalingEvent::PresenceUpdate(PresenceUpdateEvent {
+            user_id: peer_id,
+            online,
+        });
+        if let Ok(json) = serde_json::to_string(&event) {
+            let _ = tx.send(json);
+        }
+    }
 }
 
 async fn process_text_message(

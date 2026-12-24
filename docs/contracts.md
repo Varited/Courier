@@ -83,7 +83,7 @@ File drops: the UI always handles DOM `drop` events. On macOS and Windows the we
 ### WebSocket Events (`/ws`)
 Authenticate with `Authorization: Bearer <jwt>` header (or `?token=<jwt>` query param for browser WebSocket APIs). All transfer messages enforce sender/recipient connection & block checks server-side.
 
-- `presence:update` → `{ user_id, online: boolean }`
+- `presence:update` → `{ user_id, online: boolean }`. On connecting, one for each accepted connection, then only changes
 - `transfer:request` → `{ transfer_id, from_user, to_user?, file_name, file_size, route, mime_type?, checksum_sha256? }`
 - `transfer:response` → `{ transfer_id, accepted: boolean, reason?: "declined" | "busy" | "offline" }`
 - `rtc:signal` → `{ transfer_id, from_user, to_user?, payload }` (SDP Offer/Answer or ICE candidate). `payload.attempt?` is absent on the first try and `2` on the relay retry

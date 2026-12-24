@@ -486,11 +486,25 @@ async fn revoking_a_device_removes_its_key() {
 }
 
 #[tokio::test]
+async fn whoever_connects_hears_who_is_online_already() {
+    let world = world().await;
+    let eve = signup(&world.stack, "eve@example.com", "eve", "correct horse").await;
+    let mut alice = world.socket(&world.alice.1).await;
+    let update = alice.next("presence:update").await;
+    assert_eq!(update, json!({ "user_id": world.bob.0, "online": false }));
+    let mut bob = world.socket(&world.bob.1).await;
+    let update = bob.next("presence:update").await;
+    assert_eq!(update, json!({ "user_id": world.alice.0, "online": true }));
+    let mut eve = world.socket(&eve.1).await;
+    assert!(!eve.hears("presence:update").await, "strangers hear nothing");
+}
+
+#[tokio::test]
 async fn the_sender_reports_the_real_route_of_a_live_transfer() {
     let world = world().await;
     let mut alice = world.socket(&world.alice.1).await;
     let mut bob = world.socket(&world.bob.1).await;
-    alice.next("presence:update").await;
+    while alice.next("presence:update").await["online"] != true {}
     alice
         .send(
             "transfer:request",
