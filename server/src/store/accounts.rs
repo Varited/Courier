@@ -377,10 +377,11 @@ impl AccountStore for PostgresAccountStore {
         verification_token: Option<&str>,
     ) -> Result<UserRecord, AccountError> {
         let row = sqlx::query(
-            "INSERT INTO users (email, username, password_hash, email_verified, verification_token) \
-             VALUES ($1, $2, $3, $4, $5) RETURNING id, email, username, password_hash, email_verified, \
+            "INSERT INTO users (id, email, username, password_hash, email_verified, verification_token) \
+             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email, username, password_hash, email_verified, \
              verification_token, (EXTRACT(EPOCH FROM created_at) * 1000)::BIGINT AS created_at_ms",
         )
+        .bind(new_id("usr"))
         .bind(email)
         .bind(username)
         .bind(password_hash)

@@ -75,6 +75,7 @@ jobs:
           if-no-files-found: error
           path: |
             target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
 
       - name: Upload Linux installers
         if: runner.os == 'Linux'
