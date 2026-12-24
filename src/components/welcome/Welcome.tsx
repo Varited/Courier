@@ -286,7 +286,7 @@ export function Welcome({
           play('welcome');
           flight = animate(progress, 1, {
             duration: WELCOME_CHORD_AT,
-            ease: [0.3, 0.25, 0.45, 1],
+            ease: [0.3, 0.25, 0.68, 0.9],
             onComplete: () => active && dawnRef.current(),
           });
         }
@@ -443,7 +443,7 @@ export function Welcome({
           transition={{ duration: 0.6 }}
         />
       ) : (
-        !leaving && <div aria-hidden="true" className="absolute inset-0 bg-[#050a17]" />
+        (!leaving || shell.window === 'welcome') && <div aria-hidden="true" className="absolute inset-0 bg-[#050a17]" />
       )}
 
       <motion.div className="absolute inset-0" style={{ x: tripX, y: tripY, opacity: windowOpacity }}>

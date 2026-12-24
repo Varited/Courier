@@ -34,16 +34,18 @@ function PillArrival({ children }: { children: React.ReactNode }) {
 }
 
 function PillWindow() {
-  const { pill } = useShell();
+  const { pill, seeThrough } = useShell();
   // No pill until the welcome has introduced it.
   const { isNew, finishWelcome } = useCourierStore();
   useEffect(() => {
+    // Empty, it would be a black box where windows cannot be see-through.
+    if (isNew && !seeThrough) return;
     // In this order: on Linux a window that was never shown cannot be told
     // anything about the pointer, and trying brings the whole app down.
     void showPillWindow()
       .then(() => setPillClickThrough(isNew))
       .catch(() => undefined);
-  }, [isNew]);
+  }, [isNew, seeThrough]);
   // This window is always there, so it is the one to start the welcome, and to
   // notice if that was closed before its end.
   useEffect(() => {
