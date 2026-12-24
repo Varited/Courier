@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Courier</string>
+	<key>CFBundleName</key>
+	<string>Courier</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Courier reads files you drop onto the pill so it can send them.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Courier reads documents you choose to send to a connection.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Courier saves accepted incoming files to your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Courier can send files from removable volumes you drop onto the pill.</string>
+</dict>
+</plist>

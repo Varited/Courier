@@ -11,11 +11,14 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | `get_app_info` | — | `{ name: string; version: string }` | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
-| `set_pill_position` | `{ x: number; y: number }` | `void` | Member 1 |
+| `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |
+| `resize_pill` | `{ width: number; height: number }` | `void` | Member 1 |
 | `open_file_location` | `{ path: string }` | `void` | Member 1 |
+| `get_file_meta` | `{ path: string }` | `{ path: string; name: string; size: number }` | Member 1 |
 
 Events emitted to frontend:
 - `pill:file-dropped` → `{ paths: string[] }`
+- Native drag-drop is also available through the pill window `onDragDropEvent` listener. Browser mode uses HTML5 drop instead.
 
 ---
 

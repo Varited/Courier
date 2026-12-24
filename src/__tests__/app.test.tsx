@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import App from '../App';
 
 describe('Courier App scaffold', () => {
   it('renders Courier brand and main navigation screens', () => {
     render(<App />);
-    expect(screen.getByText('Courier')).toBeInTheDocument();
+    expect(screen.getAllByText('Courier').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Home/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Connections/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Inbox/i })).toBeInTheDocument();
@@ -16,5 +17,22 @@ describe('Courier App scaffold', () => {
   it('renders the Floating Pill preview state', () => {
     render(<App />);
     expect(screen.getByTestId('floating-pill')).toBeInTheDocument();
+  });
+
+  it('expands the pill and can stage a sample file', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: /Toggle Courier pill/i }));
+    expect(screen.getByRole('button', { name: /Sample file/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Sample file/i }));
+    expect(await screen.findByText('harbor-notes.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Send/i })).toBeDisabled();
+  });
+
+  it('switches to the Connections screen', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: /Connections/i }));
+    expect(screen.getByText('Find by exact username')).toBeInTheDocument();
   });
 });

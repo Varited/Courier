@@ -1,55 +1,60 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AppShell } from './components/AppShell';
+import { FloatingPill } from './components/FloatingPill';
+import { getShellWindow, type ShellWindow } from './lib/platform';
+import { CourierProvider } from './state/courier-store';
 
-const SCREENS = ['Home', 'Connections', 'Inbox', 'Transfers', 'Settings'] as const;
-type Screen = (typeof SCREENS)[number];
-
-export default function App() {
-  const [activeScreen, setActiveScreen] = useState<Screen>('Home');
-
+function BrowserPreview() {
   return (
-    <div className="min-h-screen flex flex-col bg-slate-950 text-slate-100">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="h-8 w-8 rounded-full bg-indigo-500 flex items-center justify-center font-bold text-sm">
-            C
+    <div className="relative h-screen overflow-hidden bg-[#05060a] text-[var(--text)]">
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(228,176,106,0.12),_transparent_32%),radial-gradient(circle_at_80%_20%,_rgba(121,224,194,0.1),_transparent_28%)]" />
+      <div className="relative mx-auto flex h-screen max-w-[1280px] flex-col px-4 py-4">
+        <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
+          <span>Courier web preview · drag a file onto the pill</span>
+          <span>macOS shell ready</span>
+        </div>
+        <div className="relative min-h-0 flex-1 overflow-hidden rounded-[32px] border border-white/10 shadow-[0_40px_120px_rgba(0,0,0,0.45)]">
+          <AppShell compact />
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
+            <div className="pointer-events-auto w-full max-w-[372px]">
+              <FloatingPill framed />
+            </div>
           </div>
-          <span className="text-lg font-semibold tracking-tight">Courier</span>
         </div>
-
-        <div
-          data-testid="floating-pill"
-          className="px-4 py-1.5 rounded-full bg-slate-900 border border-slate-700 text-xs text-slate-300 flex items-center gap-2"
-        >
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          <span>Pill Ready — Drop a file</span>
-        </div>
-      </header>
-
-      <div className="flex flex-1">
-        <nav className="w-48 border-r border-slate-800 p-4 flex flex-col gap-1">
-          {SCREENS.map((screen) => (
-            <button
-              key={screen}
-              type="button"
-              onClick={() => setActiveScreen(screen)}
-              className={`text-left px-3 py-2 rounded-lg text-sm transition ${
-                activeScreen === screen
-                  ? 'bg-indigo-600 text-white font-medium'
-                  : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-              }`}
-            >
-              {screen}
-            </button>
-          ))}
-        </nav>
-
-        <main className="flex-1 p-6">
-          <h1 className="text-xl font-semibold mb-2">{activeScreen}</h1>
-          <p className="text-sm text-slate-400">
-            Courier {activeScreen.toLowerCase()} view — ready for implementation.
-          </p>
-        </main>
       </div>
     </div>
+  );
+}
+
+function ShellRouter() {
+  const [shell, setShell] = useState<ShellWindow>('browser');
+
+  useEffect(() => {
+    void getShellWindow().then((next) => {
+      setShell(next);
+      document.documentElement.classList.toggle('shell-pill', next === 'pill');
+    });
+  }, []);
+
+  if (shell === 'pill') {
+    return (
+      <div className="flex h-screen items-start justify-center bg-transparent p-2">
+        <FloatingPill framed />
+      </div>
+    );
+  }
+
+  if (shell === 'main') {
+    return <AppShell nativeTitlebar />;
+  }
+
+  return <BrowserPreview />;
+}
+
+export default function App() {
+  return (
+    <CourierProvider>
+      <ShellRouter />
+    </CourierProvider>
   );
 }
