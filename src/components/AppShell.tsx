@@ -1,7 +1,8 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react';
+import { useEffect } from 'react';
 import { ArrowLeftRight, Inbox, Navigation, Settings, Users } from 'lucide-react';
 import { cn } from '../lib/cn';
-import { startWindowDrag } from '../lib/platform';
+import { listenMainShown, startWindowDrag, windowAction } from '../lib/platform';
 import { useShell } from '../lib/useShell';
 import { useCourierStore, type Screen } from '../state/courier-store';
 import { AuthOverlay } from './AuthOverlay';
@@ -11,6 +12,7 @@ import { InboxScreen, TransfersScreen } from './screens/Files';
 import { HomeScreen } from './screens/Home';
 import { SettingsScreen } from './screens/Settings';
 import { Button, VerdictMark } from './ui';
+import { WindowControls } from './WindowControls';
 
 const NAV: { screen: Screen; icon: typeof Inbox }[] = [
   { screen: 'Home', icon: Navigation },
@@ -28,6 +30,33 @@ const SCREENS: Record<Screen, () => React.JSX.Element> = {
   Settings: SettingsScreen,
 };
 
+/** The window has no frame to appear with, so the page makes the entrance. */
+function useEntrance(active: boolean) {
+  const reduceMotion = useReducedMotion();
+  useEffect(() => {
+    const root = document.getElementById('root');
+    if (!active || reduceMotion || !root) return undefined;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void listenMainShown(() => {
+      // Set by hand first: an animation only takes hold on the next frame.
+      root.style.opacity = '0';
+      void animate(
+        root,
+        { opacity: [0, 1], scale: [0.9, 1], y: [26, 0] },
+        { type: 'spring', stiffness: 300, damping: 23, opacity: { duration: 0.16 } },
+      ).then(() => root.removeAttribute('style'));
+    }).then((stop) => {
+      if (alive) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [active, reduceMotion]);
+}
+
 /**
  * One solid sheet resting on the window material. The frame around it stays
  * see-through so native glass or Mica shows wherever the OS provides it.
@@ -40,16 +69,20 @@ export function AppShell() {
     Connections: store.pendingRequests.filter((request) => request.direction === 'incoming').length,
   };
   const Current = SCREENS[store.screen];
-  const trafficLights = shell.window === 'main' && shell.os === 'macos';
+  const inWindow = shell.window === 'main';
+  const trafficLights = inWindow && shell.os === 'macos';
+  useEntrance(inWindow);
 
   return (
     <div className="flex h-dvh flex-col">
       <header
         className={cn('flex h-13 shrink-0 items-center justify-between gap-3 px-4', trafficLights && 'pl-21')}
         onMouseDown={(event) => {
-          // Only macOS hides its title bar, so only there does this drag the window.
-          if (!trafficLights || (event.target as HTMLElement).closest('button')) return;
-          void startWindowDrag();
+          // The window has no title bar, so this stands in for one.
+          if (!inWindow || event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+          // A drag would swallow the second click of a double-click.
+          if (event.detail === 2) void windowAction('maximize');
+          else void startWindowDrag();
         }}
       >
         <div className="flex items-center gap-2.5">
@@ -72,6 +105,7 @@ export function AppShell() {
               </Button>
             </>
           )}
+          {inWindow && !trafficLights && <WindowControls />}
         </div>
       </header>
 

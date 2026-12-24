@@ -30,6 +30,8 @@ import {
   broadcastSync,
   getHostPlatform,
   getShellWindow,
+  isTauriRuntime,
+  openWelcomeWindow,
   listenSync,
   notify,
   platformDeviceLabel,
@@ -202,7 +204,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   // Someone already signed in has no need of a welcome.
   const [wasSignedIn] = useState(hasSession);
   const isNew = !prefs.onboarded && !wasSignedIn;
-  const [welcoming, setWelcoming] = useState(isNew);
+  // On the desktop the welcome has a window of its own, and only that shows it.
+  const [welcoming, setWelcoming] = useState(isNew && !isTauriRuntime());
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const notificationsRef = useRef(notificationsEnabled);
   notificationsRef.current = notificationsEnabled;
@@ -363,9 +366,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setInbox((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
       setIncoming(item);
       setPillMode('incoming');
-      // Both windows hear about this file. Only one of them should knock.
+      // Every window hears about this file. Only one of them should knock.
       void getShellWindow().then((where) => {
-        if (where !== 'main') play('incoming');
+        if (where === 'pill' || where === 'browser') play('incoming');
       });
       if (notificationsRef.current) {
         void notify(
@@ -464,6 +467,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   }, [updatePrefs]);
 
   const replayWelcome = useCallback(() => {
+    if (isTauriRuntime()) {
+      void openWelcomeWindow().catch(() => undefined);
+      return;
+    }
     setPillMode('idle');
     setWelcoming(true);
   }, []);

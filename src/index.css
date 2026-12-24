@@ -111,8 +111,24 @@ html[data-material="liquid-glass"] body,
 html[data-material="vibrancy"] body,
 html[data-material="mica"] body,
 html[data-shell="pill"],
-html[data-shell="pill"] body {
+html[data-shell="pill"] body,
+html[data-shell="welcome"],
+html[data-shell="welcome"] body {
   background: transparent;
+}
+
+/* Linux rounds no corners for a window without a frame, so the page does. */
+html[data-shell="main"][data-os="linux"][data-see-through] body {
+  background: transparent;
+}
+
+html[data-shell="main"][data-os="linux"][data-see-through] #root {
+  background: var(--window);
+  clip-path: inset(0 round 14px);
+}
+
+html[data-shell="main"][data-os="linux"][data-maximized] #root {
+  clip-path: none;
 }
 
 /* The first run opens in the dark. Set in index.html, before any of this app loads. */
@@ -413,6 +429,7 @@ html[data-refracts] .lens {
 /* Stands in for the moving colour where there is no WebGL. */
 .dawn-flat {
   background: linear-gradient(200deg, #091b54, #1a4fdb 55%, #f0634f 120%);
+  box-shadow: 0 16px 60px rgba(5, 10, 23, 0.4);
 }
 
 .dawn-flat[data-open="true"] {

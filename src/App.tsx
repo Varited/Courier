@@ -5,20 +5,28 @@ import { FloatingPill } from './components/pill/FloatingPill';
 import { windowPadding } from './components/pill/geometry';
 import { Welcome } from './components/welcome/Welcome';
 import { cn } from './lib/cn';
-import { setPillClickThrough } from './lib/platform';
+import {
+  closeWelcomeWindow,
+  listenWelcomeClosed,
+  openWelcomeWindow,
+  setPillClickThrough,
+  showPillWindow,
+  toggleMainWindow,
+} from './lib/platform';
 import { useFileDrag } from './lib/useFileDrag';
 import { ShellProvider, useShell, useShellSource } from './lib/useShell';
 import { CourierProvider, useCourierStore } from './state/courier-store';
 
-/** The pill drops in from the edge it hangs on, once. */
+/** The pill lands with a squash, as if it had just been let go. Once. */
 function PillArrival({ children }: { children: React.ReactNode }) {
   const { pill } = useShell();
-  const from = pill.anchor === 'bottom' ? 40 : -40;
+  // A taskbar pill has no spare room around it to spread into.
+  const spread = pill.style === 'taskbar' ? 1.08 : 1.2;
   return (
     <motion.div
-      initial={{ y: from, scale: 0.6, opacity: 0 }}
-      animate={{ y: 0, scale: 1, opacity: 1 }}
-      transition={{ type: 'spring', stiffness: 360, damping: 20 }}
+      initial={{ scaleX: spread, scaleY: 0.7, opacity: 0 }}
+      animate={{ scaleX: 1, scaleY: 1, opacity: 1 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 13, opacity: { duration: 0.08 } }}
     >
       {children}
     </motion.div>
@@ -28,10 +36,34 @@ function PillArrival({ children }: { children: React.ReactNode }) {
 function PillWindow() {
   const { pill } = useShell();
   // No pill until the welcome has introduced it.
-  const { isNew } = useCourierStore();
+  const { isNew, finishWelcome } = useCourierStore();
   useEffect(() => {
-    void setPillClickThrough(isNew).catch(() => undefined);
+    // In this order: on Linux a window that was never shown cannot be told
+    // anything about the pointer, and trying brings the whole app down.
+    void showPillWindow()
+      .then(() => setPillClickThrough(isNew))
+      .catch(() => undefined);
   }, [isNew]);
+  // This window is always there, so it is the one to start the welcome, and to
+  // notice if that was closed before its end.
+  useEffect(() => {
+    if (!isNew) return undefined;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenWelcomeClosed(finishWelcome).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    openWelcomeWindow().catch((err) => {
+      console.warn('[courier] could not open the welcome', err);
+      finishWelcome();
+      void toggleMainWindow().catch(() => undefined);
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [finishWelcome, isNew]);
   if (isNew) return null;
   return (
     <div
@@ -49,7 +81,7 @@ function PillWindow() {
   );
 }
 
-function Browser() {
+function Browser({ landed }: { landed: boolean }) {
   const { pill } = useShell();
   const docked = pill.style === 'taskbar';
   return (
@@ -63,36 +95,56 @@ function Browser() {
         )}
       >
         <div className="pointer-events-auto">
-          <PillArrival>
-            <FloatingPill />
-          </PillArrival>
+          {landed && (
+            <PillArrival>
+              <FloatingPill />
+            </PillArrival>
+          )}
         </div>
       </div>
     </>
   );
 }
 
-function Windows() {
-  const shell = useShell();
+/** In a browser the welcome covers the page, and the page is under it as it goes. */
+function Page() {
   const { welcoming } = useCourierStore();
-  // The app is already there while the welcome folds away on top of it.
-  const [leaving, setLeaving] = useState(false);
-  const onLeaving = useCallback(() => setLeaving(true), []);
-  useEffect(() => {
-    if (!welcoming) setLeaving(false);
-  }, [welcoming]);
-  const showing = !welcoming || leaving;
+  const [stage, setStage] = useState<'welcome' | 'leaving' | 'landed'>(welcoming ? 'welcome' : 'landed');
+  const [was, setWas] = useState(welcoming);
+  // Each showing is a new one, even if the last is still letting its paper fall.
+  const [run, setRun] = useState(0);
+  const [doneRun, setDoneRun] = useState(welcoming ? -1 : 0);
+  if (was !== welcoming) {
+    setWas(welcoming);
+    if (welcoming) {
+      setRun(run + 1);
+      setStage('welcome');
+    }
+  }
+  const showing = stage !== 'welcome';
   useEffect(() => {
     if (showing) delete document.documentElement.dataset.dawn;
   }, [showing]);
-  useFileDrag();
-  if (shell.window === 'pill') return <PillWindow />;
+  const onLeaving = useCallback(() => setStage('leaving'), []);
+  const onLanded = useCallback(() => setStage('landed'), []);
+  const onDone = useCallback(() => setDoneRun(run), [run]);
   return (
     <>
-      {showing && (shell.window === 'main' ? <AppShell /> : <Browser />)}
-      {welcoming && <Welcome onLeaving={onLeaving} />}
+      {showing && <Browser landed={stage === 'landed'} />}
+      {doneRun < run && <Welcome key={run} onLeaving={onLeaving} onLanded={onLanded} onDone={onDone} />}
     </>
   );
+}
+
+const closeWelcome = () => void closeWelcomeWindow().catch(() => undefined);
+
+function Windows() {
+  const shell = useShell();
+  useFileDrag();
+  if (shell.window === 'pill') return <PillWindow />;
+  if (shell.window === 'main') return <AppShell />;
+  if (shell.window === 'welcome') return <Welcome onDone={closeWelcome} />;
+  return <Page />;
 }
 
 export default function App() {

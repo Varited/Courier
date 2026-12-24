@@ -8,6 +8,7 @@
         "url": "index.html",
         "width": 212,
         "height": 92,
+        "visible": false,
         "decorations": false,
         "alwaysOnTop": true,
         "transparent": true,
@@ -26,8 +27,10 @@
         "minWidth": 760,
         "minHeight": 600,
         "visible": false,
-        "decorations": true,
-        "dragDropEnabled": true
+        "decorations": false,
+        "dragDropEnabled": true,
+        "transparent": true,
+        "center": true
       }
     ]
   },

@@ -17,7 +17,8 @@ export interface FileMeta {
   size: number;
 }
 
-export type ShellWindow = 'browser' | 'pill' | 'main';
+/** `welcome` is the see-through window the first run plays in. */
+export type ShellWindow = 'browser' | 'pill' | 'main' | 'welcome';
 export type HostPlatform = 'macos' | 'windows' | 'linux' | 'browser';
 
 export interface DroppedFile {
@@ -74,7 +75,8 @@ export function platformDeviceLabel(platform: HostPlatform): string {
 export async function getShellWindow(): Promise<ShellWindow> {
   if (!isTauriRuntime()) return 'browser';
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
-  return getCurrentWindow().label === 'pill' ? 'pill' : 'main';
+  const { label } = getCurrentWindow();
+  return label === 'pill' || label === 'welcome' ? label : 'main';
 }
 
 export async function toggleMainWindow(): Promise<void> {
@@ -83,16 +85,69 @@ export async function toggleMainWindow(): Promise<void> {
   }
 }
 
-/** Shows the main window, whatever it was doing. */
-export async function openMainWindow(): Promise<void> {
-  if (isTauriRuntime()) await invoke('open_main_window');
+/** Opens the see-through window the welcome plays in, over the whole desktop. */
+export async function openWelcomeWindow(): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_welcome');
 }
 
-/** Fires when the main window is closed, which only puts it away. */
-export async function listenMainHidden(onHidden: () => void): Promise<() => void> {
+/** Ends the welcome and opens the app proper. */
+export async function closeWelcomeWindow(): Promise<void> {
+  if (isTauriRuntime()) await invoke('close_welcome');
+}
+
+/** Shows this window, once there is something in it to see. */
+export async function showOwnWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().show();
+  await getCurrentWindow().setFocus();
+}
+
+/**
+ * Linux keeps the pill's window back until its page has loaded, because an
+ * empty see-through window shows whatever was in memory. Never takes focus.
+ */
+export async function showPillWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  if (!(await getCurrentWindow().isVisible())) await getCurrentWindow().show();
+}
+
+/** The middle of the resting pill, measured in the welcome window. */
+export async function getPillSpot(): Promise<PillPosition | null> {
+  return isTauriRuntime() ? invoke<PillPosition>('pill_spot') : null;
+}
+
+async function listenPlain(name: string, onEvent: () => void): Promise<() => void> {
   if (!isTauriRuntime()) return () => undefined;
   const { listen } = await import('@tauri-apps/api/event');
-  return listen('main:hidden', onHidden);
+  return listen(name, onEvent);
+}
+
+/** Fires when the welcome window goes, however it was closed. */
+export const listenWelcomeClosed = (onClosed: () => void) => listenPlain('welcome:closed', onClosed);
+
+/** Fires just before the main window appears. */
+export const listenMainShown = (onShown: () => void) => listenPlain('main:shown', onShown);
+
+/** What the title bar buttons do, where Courier draws its own. */
+export async function windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const own = getCurrentWindow();
+  if (action === 'minimize') await own.minimize();
+  else if (action === 'maximize') await own.toggleMaximize();
+  else await own.close();
+}
+
+/** Reports whether this window is maximised, now and whenever that changes. */
+export async function listenMaximized(onChange: (maximized: boolean) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const own = getCurrentWindow();
+  const report = async () => onChange(await own.isMaximized());
+  await report();
+  return own.onResized(() => void report());
 }
 
 /** Lets clicks fall through the pill window while there is no pill in it. */
@@ -144,6 +199,8 @@ export type ShellMaterial = 'liquid-glass' | 'vibrancy' | 'mica' | 'none';
 export interface ShellInfo {
   os: HostPlatform;
   material: ShellMaterial;
+  /** Whether windows can be see-through. False on Linux without a compositor. */
+  seeThrough: boolean;
   pill: {
     style: PillStyle;
     /** Physical notch size in points. Zero when there is no notch. */
@@ -173,6 +230,7 @@ export function browserShellInfo(
   return {
     os,
     material: 'none',
+    seeThrough: false,
     pill: {
       style,
       notchWidth: style === 'notch' ? 172 : 0,

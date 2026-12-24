@@ -47,6 +47,7 @@ export function useShellSource(): Shell | null {
     root.dataset.shell = shell.window;
     root.dataset.os = shell.os;
     root.dataset.material = shell.material;
+    root.toggleAttribute('data-see-through', shell.seeThrough);
     // WebKit and Gecko accept url() in backdrop-filter and then ignore it.
     root.toggleAttribute('data-refracts', shell.window === 'browser' && 'chrome' in globalThis);
   }, [shell]);

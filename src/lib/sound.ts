@@ -9,7 +9,7 @@
 export type SoundName = 'welcome' | 'unseal' | 'step' | 'send' | 'incoming' | 'success' | 'failure';
 
 /** Seconds from the start of `welcome` to its chord. The envelope lands on it. */
-export const WELCOME_CHORD_AT = 1.3;
+export const WELCOME_CHORD_AT = 1.8;
 
 const D2 = 73.42;
 const A2 = 110;

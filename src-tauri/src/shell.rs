@@ -62,6 +62,9 @@ pub struct PillShell {
 pub struct ShellInfo {
     pub os: &'static str,
     pub material: Material,
+    /// Whether windows can be see-through. False on a Linux desktop without a
+    /// compositor, where they would come out black.
+    pub see_through: bool,
     pub pill: PillShell,
 }
 
@@ -135,6 +138,18 @@ impl Dock {
             width,
             height,
         }
+    }
+}
+
+/// A rectangle of up to this size in the middle of `area`, with some room around.
+pub fn centered(area: Rect, width: f64, height: f64) -> Rect {
+    let width = width.min(area.width * 0.94).round();
+    let height = height.min(area.height * 0.94).round();
+    Rect {
+        x: (area.x + (area.width - width) / 2.0).round(),
+        y: (area.y + (area.height - height) / 2.0).round(),
+        width,
+        height,
     }
 }
 
@@ -308,6 +323,16 @@ mod tests {
     }
 
     #[test]
+    fn a_centered_window_always_fits() {
+        let roomy = centered(SCREEN, 1000.0, 700.0);
+        assert_eq!((roomy.width, roomy.height), (1000.0, 700.0));
+        assert_eq!(roomy.x - SCREEN.x, (SCREEN.width - 1000.0) / 2.0);
+        let tight = centered(SCREEN, 9000.0, 9000.0);
+        assert!(tight.width < SCREEN.width && tight.height < SCREEN.height);
+        assert!(tight.x > SCREEN.x && tight.y > SCREEN.y);
+    }
+
+    #[test]
     fn clamping_respects_a_second_monitor() {
         let second = Rect {
             x: 1920.0,
@@ -347,6 +372,7 @@ mod tests {
         let info = ShellInfo {
             os: "macos",
             material: Material::LiquidGlass,
+            see_through: true,
             pill: PillShell {
                 style: PillStyle::Notch,
                 notch_width: 185.0,
@@ -361,6 +387,7 @@ mod tests {
             serde_json::json!({
                 "os": "macos",
                 "material": "liquid-glass",
+                "seeThrough": true,
                 "pill": {
                     "style": "notch",
                     "notchWidth": 185.0,

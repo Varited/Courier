@@ -16,7 +16,8 @@ use shell::{Anchor, Material, PillShell, PillStyle, Rect, ShellInfo, Side};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_notification::NotificationExt as _;
@@ -27,6 +28,10 @@ const OPEN_WIDTH: f64 = 432.0;
 const RESTING_SIZE: (f64, f64) = (212.0, 92.0);
 /// A pill window no taller than this is collapsed, in logical pixels.
 const COLLAPSED_HEIGHT: f64 = 100.0;
+/// The window the welcome plays in. It exists only while it plays.
+const WELCOME: &str = "welcome";
+/// The welcome where windows cannot be see-through, in logical pixels.
+const WELCOME_SIZE: (f64, f64) = (1080.0, 740.0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppInfo {
@@ -78,6 +83,7 @@ impl Default for ShellState {
             info: ShellInfo {
                 os: std::env::consts::OS,
                 material: Material::None,
+                see_through: true,
                 pill: PillShell {
                     style: PillStyle::Floating,
                     notch_width: 0.0,
@@ -145,16 +151,83 @@ fn get_shell_info(app: AppHandle) -> Result<ShellInfo, String> {
 fn toggle_main_window(app: AppHandle) -> Result<(), String> {
     let main = window(&app, "main")?;
     if main.is_visible().map_err(text)? && main.is_focused().map_err(text)? {
-        main.hide().map_err(text)
+        hide_main_window(&main)
     } else {
         show_main_window(&app)
     }
 }
 
-/// Shows the main window, for a page in it that must be seen.
+/// Opens the welcome: a see-through window over the whole desktop, so what it
+/// draws seems to happen on the desktop itself. The page shows it once painted.
+///
+/// Async, because on Windows a window cannot be made while a command holds the
+/// main thread.
 #[tauri::command]
-fn open_main_window(app: AppHandle) -> Result<(), String> {
-    show_main_window(&app)
+async fn open_welcome(app: AppHandle) -> Result<(), String> {
+    if let Some(open) = app.get_webview_window(WELCOME) {
+        return open.set_focus().map_err(text);
+    }
+    let pill = window(&app, "pill")?;
+    let (rect, see_through) = with_pill(&app, |state| (state.rect, state.info.see_through))?;
+    let scale = pill.scale_factor().map_err(text)?;
+    // The work area and not the screen: Windows takes its taskbar away from a
+    // window that covers everything, and the pill is on it.
+    let area = area_for(&pill, rect)?;
+    let place = if see_through {
+        area
+    } else {
+        shell::centered(area, WELCOME_SIZE.0 * scale, WELCOME_SIZE.1 * scale)
+    };
+    let builder = WebviewWindowBuilder::new(&app, WELCOME, WebviewUrl::App("index.html".into()))
+        .title("Courier")
+        .inner_size(place.width / scale, place.height / scale)
+        .position(place.x / scale, place.y / scale)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .visible(false)
+        .disable_drag_drop_handler();
+    let welcome = builder.build().map_err(text)?;
+    let handle = app.clone();
+    welcome.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = handle.emit("welcome:closed", ());
+        }
+    });
+    hide_main_window(&window(&app, "main")?)
+}
+
+/// Ends the welcome and opens the app proper.
+#[tauri::command]
+fn close_welcome(app: AppHandle) -> Result<(), String> {
+    if let Some(welcome) = app.get_webview_window(WELCOME) {
+        welcome.destroy().map_err(text)?;
+    }
+    reveal_main_window(&app)
+}
+
+/// The middle of the resting pill, in the welcome window's logical pixels.
+#[tauri::command]
+fn pill_spot(app: AppHandle) -> Result<PillPosition, String> {
+    let (pill, welcome) = (window(&app, "pill")?, window(&app, WELCOME)?);
+    let scale = welcome.scale_factor().map_err(text)?;
+    let origin = welcome.outer_position().map_err(text)?;
+    let (at, size) = (
+        pill.outer_position().map_err(text)?,
+        pill.outer_size().map_err(text)?,
+    );
+    let notch = with_pill(&app, |state| {
+        let shell = state.info.pill;
+        (shell.style == PillStyle::Notch).then_some(shell.notch_height * scale / 2.0)
+    })?;
+    // A notch pill hangs from the top of its window. The others sit in the middle.
+    let down = notch.unwrap_or(size.height as f64 / 2.0);
+    Ok(PillPosition {
+        x: (at.x as f64 + size.width as f64 / 2.0 - origin.x as f64) / scale,
+        y: (at.y as f64 + down - origin.y as f64) / scale,
+    })
 }
 
 /// Hands the pill to the OS to be dragged by the pointer.
@@ -738,11 +811,37 @@ fn tend_pill(app: &AppHandle) -> Result<(), String> {
 // Start-up
 // ---------------------------------------------------------------------------
 
+/// Opens the app, or the welcome if that is still playing.
 fn show_main_window(app: &AppHandle) -> Result<(), String> {
+    match app.get_webview_window(WELCOME) {
+        Some(welcome) => welcome.set_focus().map_err(text),
+        None => reveal_main_window(app),
+    }
+}
+
+fn hide_main_window(main: &WebviewWindow) -> Result<(), String> {
+    main.hide().map_err(text)
+}
+
+fn reveal_main_window(app: &AppHandle) -> Result<(), String> {
     let main = window(app, "main")?;
+    if !main.is_visible().map_err(text)? {
+        // Before showing it, so the page starts its entrance from the first frame.
+        main.emit_to("main", "main:shown", ()).map_err(text)?;
+    }
     main.show().map_err(text)?;
     main.unminimize().map_err(text)?;
     main.set_focus().map_err(text)
+}
+
+#[cfg(target_os = "linux")]
+fn windows_can_be_see_through() -> bool {
+    gtk::gdk::Screen::default().is_some_and(|screen| screen.is_composited())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn windows_can_be_see_through() -> bool {
+    true
 }
 
 /// Asks the OS for a window material and reports what it gave us. The page
@@ -805,8 +904,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// On the very first run of a release build, turns on launch at login. Settings
-/// can turn that off again. The welcome opens its own window once it has loaded,
-/// so there is never an empty one to look at.
+/// can turn that off again. The pill asks for the welcome itself, because only the
+/// pages know who has seen it.
 fn welcome_once(app: &AppHandle) -> Result<(), String> {
     let marker = app.path().app_config_dir().map_err(text)?.join("welcomed");
     if marker.exists() {
@@ -822,15 +921,18 @@ fn welcome_once(app: &AppHandle) -> Result<(), String> {
 fn set_up(app: &AppHandle) -> Result<(), String> {
     let main = window(app, "main")?;
     let material = apply_window_material(&main);
-    with_pill(app, |pill| pill.info.material = material)?;
+    let see_through = windows_can_be_see_through();
+    with_pill(app, |pill| {
+        pill.info.material = material;
+        pill.info.see_through = see_through;
+    })?;
 
     // Courier lives in the pill, so closing the window only puts it away.
     let hidden = main.clone();
     main.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            let _ = hidden.hide();
-            let _ = hidden.emit("main:hidden", ());
+            let _ = hide_main_window(&hidden);
         }
     });
 
@@ -920,7 +1022,9 @@ pub fn run() {
             get_platform,
             get_shell_info,
             toggle_main_window,
-            open_main_window,
+            open_welcome,
+            close_welcome,
+            pill_spot,
             drag_pill,
             get_pill_position,
             set_pill_position,

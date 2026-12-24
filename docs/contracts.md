@@ -12,7 +12,9 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | `get_platform` | — | `"macos" \| "windows" \| "linux"` | Member 1 |
 | `get_shell_info` | — | `ShellInfo` (below) | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
-| `open_main_window` | — | `void`. Shows and focuses the main window, for the first run | Member 1 |
+| `open_welcome` | — | `void`. Opens the first run's see-through `welcome` window over the pill's screen, or focuses it | Member 1 |
+| `close_welcome` | — | `void`. Ends the first run and shows the main window | Member 1 |
+| `pill_spot` | — | `{ x: number; y: number }`: middle of the resting pill, in the `welcome` window's logical pixels | Member 1 |
 | `drag_pill` | — | `void`. Starts an OS drag of the pill window | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
 | `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |
@@ -31,6 +33,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 {
   os: string;
   material: "liquid-glass" | "vibrancy" | "mica" | "none"; // behind the main window
+  seeThrough: boolean; // false on Linux without a compositor, where see-through comes out black
   pill: {
     style: "notch" | "glass" | "taskbar" | "floating";
     notchWidth: number; notchHeight: number; // logical pixels, 0 without a notch
@@ -42,7 +45,8 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 
 Events:
 - `shell:changed` → `ShellInfo`, when the pill moves or the screens change.
-- `main:hidden` → sent to the main window when closing it only hid it.
+- `main:shown` → sent to the main window just before it appears, so it can animate in.
+- `welcome:closed` → when the first run's window goes, however it was closed.
 - `courier:sync` → sent between the pill and main windows by `platform.ts` to share the session and theme.
 
 File drops: the UI always handles DOM `drop` events. On macOS and Windows the webview sends them (`dragDropEnabled: false`). On Linux WebKitGTK withholds the files, so the shell catches the drop (`dragDropEnabled: true`) and `bridgeNativeDrops()` replays it as DOM events.
