@@ -130,6 +130,9 @@ impl TransferRepository for InMemoryTransferRepository {
         if event.error.is_some() {
             record.error = event.error.clone();
         }
+        if let Some(route) = event.route {
+            record.route = route;
+        }
         record.updated_at_ms = now;
         let updated = record.clone();
         drop(transfers);
@@ -257,6 +260,7 @@ impl TransferRepository for PostgresTransferRepository {
              bytes_transferred = $3, \
              reason = COALESCE($4, reason), \
              error = COALESCE($5, error), \
+             route = COALESCE($6, route), \
              updated_at = NOW() \
              WHERE transfer_id = $1 \
              RETURNING transfer_id, sender_id, recipient_id, file_name, file_size, mime_type, route, checksum_sha256, state, bytes_transferred, reason, error, \
@@ -268,6 +272,7 @@ impl TransferRepository for PostgresTransferRepository {
         .bind(event.bytes_transferred as i64)
         .bind(&event.reason)
         .bind(&event.error)
+        .bind(event.route.map(route_to_str))
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| e.to_string())?

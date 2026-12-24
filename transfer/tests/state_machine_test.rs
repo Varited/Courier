@@ -7,6 +7,7 @@ fn valid_transfer_lifecycle_transitions_succeed() {
     assert!(TransferState::Transferring.can_transition_to(TransferState::Completed));
     assert!(TransferState::Transferring.can_transition_to(TransferState::Cancelled));
     assert!(TransferState::Pending.can_transition_to(TransferState::Expired));
+    assert!(TransferState::Pending.can_transition_to(TransferState::Failed));
 }
 
 #[test]

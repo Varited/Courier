@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod connections;
+pub mod offline;
 
 use axum::{
     extract::{Path, State},

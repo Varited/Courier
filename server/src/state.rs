@@ -6,6 +6,7 @@ use crate::{
     auth::{ConnectionPolicy, SessionAuth},
     email::{EmailSender, NoopEmailSender},
     ice::IceServerProvider,
+    offline::Offline,
     store::{
         accounts::{AccountStore, InMemoryAccountStore, InMemorySessionStore, SessionStore},
         connections::{ConnectionStore, InMemoryConnectionStore},
@@ -48,6 +49,7 @@ pub struct AppState {
     pub signaling: Arc<dyn SignalingStore>,
     pub transfers: Arc<dyn TransferRepository>,
     pub services: Services,
+    pub offline: Offline,
     pub hub: Arc<ConnectionHub>,
 }
 
@@ -87,8 +89,14 @@ impl AppState {
             signaling,
             transfers,
             services,
+            offline: Offline::default(),
             hub: Arc::new(ConnectionHub::default()),
         }
+    }
+
+    /// Replaces the default, which has nowhere to keep files.
+    pub fn with_offline(self, offline: Offline) -> Self {
+        Self { offline, ..self }
     }
 }
 

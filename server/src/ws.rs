@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -20,8 +22,13 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::{
-    auth::extract_bearer_token, state::AppState, store::transfers::NewTransferRecord,
+    auth::extract_bearer_token, offline, state::AppState, store::transfers::NewTransferRecord,
 };
+
+/// A lid that closes says no goodbye. Whoever leaves this many seconds of pings
+/// unanswered is gone, and files for them go to storage.
+const PING_EVERY: Duration = Duration::from_secs(25);
+const SILENCE_MEANS_GONE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Deserialize)]
 pub struct WsAuthQuery {
@@ -81,16 +88,30 @@ async fn handle_socket(socket: WebSocket, state: AppState, user_id: String) {
             .await;
     }
 
+    offline::offer_waiting(&state, &user_id, &tx).await;
+
     let send_task = tokio::spawn(async move {
-        while let Some(text) = rx.recv().await {
-            if ws_sink.send(Message::Text(text)).await.is_err() {
+        let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
+        loop {
+            let message = tokio::select! {
+                text = rx.recv() => match text {
+                    Some(text) => Message::Text(text),
+                    None => break,
+                },
+                _ = ping.tick() => Message::Ping(Vec::new()),
+            };
+            if ws_sink.send(message).await.is_err() {
                 break;
             }
         }
     });
 
-    while let Some(Ok(msg)) = ws_stream.next().await {
+    while let Ok(Some(Ok(msg))) = tokio::time::timeout(SILENCE_MEANS_GONE, ws_stream.next()).await {
         match msg {
+            // Presence in Redis runs out unless it is renewed.
+            Message::Pong(_) => {
+                let _ = state.signaling.set_online(&user_id, true).await;
+            }
             Message::Text(text) => {
                 if let Err(err_msg) = process_text_message(&state, &user_id, &tx, &text).await {
                     let _ = tx.send(err_msg);
@@ -150,6 +171,12 @@ async fn handle_transfer_request(
     sender_tx: &mpsc::UnboundedSender<String>,
     mut req: TransferRequestEvent,
 ) -> Result<(), String> {
+    if req.route == TransferRoute::Offline {
+        return Err(failed_status_json(
+            &req.transfer_id,
+            "offline files start at POST /api/v1/offline",
+        ));
+    }
     let recipient_id = req
         .to_user
         .clone()
@@ -175,31 +202,35 @@ async fn handle_transfer_request(
         .unwrap_or(false);
 
     if req.route == TransferRoute::Direct && !recipient_online {
-        // Persist request record for audit/offline awareness and notify sender that recipient is offline.
-        let _ = state
-            .transfers
-            .create_transfer(NewTransferRecord {
-                transfer_id: req.transfer_id.clone(),
-                sender_id: sender_id.to_string(),
-                recipient_id: recipient_id.clone(),
-                file_name: req.file_name.clone(),
-                file_size: req.file_size,
-                mime_type: req.mime_type.clone(),
-                route: TransferRoute::Offline,
-                checksum_sha256: req.checksum_sha256.clone(),
-            })
-            .await;
-        let _ = state
-            .transfers
-            .record_status_event(&TransferStatusEvent {
-                transfer_id: req.transfer_id.clone(),
-                state: TransferState::Declined,
-                bytes_transferred: 0,
-                total_bytes: Some(req.file_size),
-                error: None,
-                reason: Some("offline".to_string()),
-            })
-            .await;
+        // With storage, the sender carries on with this same transfer at
+        // POST /offline, which records it. Without, it ends here.
+        if state.offline.blobs.is_none() {
+            let _ = state
+                .transfers
+                .create_transfer(NewTransferRecord {
+                    transfer_id: req.transfer_id.clone(),
+                    sender_id: sender_id.to_string(),
+                    recipient_id: recipient_id.clone(),
+                    file_name: req.file_name.clone(),
+                    file_size: req.file_size,
+                    mime_type: req.mime_type.clone(),
+                    route: TransferRoute::Offline,
+                    checksum_sha256: req.checksum_sha256.clone(),
+                })
+                .await;
+            let _ = state
+                .transfers
+                .record_status_event(&TransferStatusEvent {
+                    transfer_id: req.transfer_id.clone(),
+                    state: TransferState::Declined,
+                    bytes_transferred: 0,
+                    total_bytes: Some(req.file_size),
+                    error: None,
+                    reason: Some("offline".to_string()),
+                    route: None,
+                })
+                .await;
+        }
 
         let offline_resp = SignalingEvent::TransferResponse(TransferResponseEvent {
             transfer_id: req.transfer_id,
@@ -255,6 +286,26 @@ async fn handle_transfer_response(
         ));
     }
 
+    // A stored file whose download broke off is offered again, so it can be
+    // answered again.
+    let again = record.route == TransferRoute::Offline
+        && matches!(record.state, TransferState::Accepted | TransferState::Transferring);
+    if again && resp.accepted {
+        return Ok(());
+    }
+    if again {
+        let cancelled = TransferStatusEvent {
+            transfer_id: resp.transfer_id,
+            state: TransferState::Cancelled,
+            bytes_transferred: 0,
+            total_bytes: Some(record.file_size),
+            error: None,
+            reason: Some("declined".to_string()),
+            route: None,
+        };
+        return handle_transfer_status(state, actor_id, cancelled).await;
+    }
+
     let next_state = if resp.accepted {
         TransferState::Accepted
     } else {
@@ -286,10 +337,12 @@ async fn handle_transfer_response(
             total_bytes: Some(record.file_size),
             error: None,
             reason: reason_str,
+            route: None,
         })
         .await;
 
     if !resp.accepted {
+        offline::discard(state, &resp.transfer_id).await;
         let _ = state
             .signaling
             .delete_transfer_signals(&resp.transfer_id)
@@ -299,6 +352,8 @@ async fn handle_transfer_response(
     let serialized = serde_json::to_string(&SignalingEvent::TransferResponse(resp.clone()))
         .map_err(|e| failed_status_json(&resp.transfer_id, e.to_string()))?;
     state.hub.send_to_user(&record.sender_id, &serialized).await;
+    // The recipient's other windows and devices can stop offering it.
+    state.hub.send_to_user(actor_id, &serialized).await;
 
     // Drain any SDP/ICE signals queued for the recipient once accepted.
     if resp.accepted {
@@ -387,7 +442,7 @@ async fn handle_rtc_signal(
 async fn handle_transfer_status(
     state: &AppState,
     actor_id: &str,
-    status: TransferStatusEvent,
+    mut status: TransferStatusEvent,
 ) -> Result<(), String> {
     let record = state
         .transfers
@@ -417,9 +472,23 @@ async fn handle_transfer_status(
         ));
     }
 
+    if record.route == TransferRoute::Offline {
+        // Only the person who has the file can say that it arrived.
+        if status.state == TransferState::Completed && record.recipient_id != actor_id {
+            return Err(failed_status_json(
+                &status.transfer_id,
+                "only the recipient may complete an offline transfer",
+            ));
+        }
+        status.route = None;
+    } else if record.sender_id != actor_id || status.route == Some(TransferRoute::Offline) {
+        status.route = None;
+    }
+
     let _ = state.transfers.record_status_event(&status).await;
 
     if status.state.is_terminal() {
+        offline::discard(state, &status.transfer_id).await;
         let _ = state
             .signaling
             .delete_transfer_signals(&status.transfer_id)
@@ -441,6 +510,7 @@ fn failed_status_json(transfer_id: &str, message: impl Into<String>) -> String {
         total_bytes: None,
         error: Some(message.into()),
         reason: None,
+        route: None,
     });
     serde_json::to_string(&evt).unwrap_or_else(|_| "{}".to_string())
 }

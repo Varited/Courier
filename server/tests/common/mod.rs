@@ -15,6 +15,7 @@ use courier_server::{
     build_router_with_state,
     email::RecordingEmailSender,
     ice::{EnvIceServerProvider, IceServerConfig},
+    offline::Offline,
     store::{
         accounts::{InMemoryAccountStore, InMemorySessionStore},
         connections::{InMemoryConnectionStore, StoreConnectionPolicy},
@@ -34,20 +35,26 @@ pub struct TestStack {
     pub sessions: Arc<InMemorySessionStore>,
     pub accounts: Arc<InMemoryAccountStore>,
     pub connections: Arc<InMemoryConnectionStore>,
+    pub state: AppState,
 }
 
 /// Builds a router with in-memory stores, session-backed auth, the real
 /// store-backed connection policy, and a recording email sender.
 pub fn test_stack() -> TestStack {
-    build_stack(false)
+    build_stack(false, Offline::default())
 }
 
 /// Same as [`test_stack`] but with `DEV_SKIP_EMAIL_VERIFY` semantics enabled.
 pub fn test_stack_dev_skip() -> TestStack {
-    build_stack(true)
+    build_stack(true, Offline::default())
 }
 
-fn build_stack(dev_skip_email_verify: bool) -> TestStack {
+/// Same as [`test_stack_dev_skip`], with somewhere for files to wait.
+pub fn test_stack_offline(offline: Offline) -> TestStack {
+    build_stack(true, offline)
+}
+
+fn build_stack(dev_skip_email_verify: bool, offline: Offline) -> TestStack {
     let accounts = Arc::new(InMemoryAccountStore::new());
     let sessions = Arc::new(InMemorySessionStore::new());
     let connections = Arc::new(InMemoryConnectionStore::new());
@@ -71,10 +78,12 @@ fn build_stack(dev_skip_email_verify: bool) -> TestStack {
         Arc::new(InMemorySignalingStore::new()),
         Arc::new(InMemoryTransferRepository::new()),
         services,
-    );
+    )
+    .with_offline(offline);
 
     TestStack {
-        app: build_router_with_state(state),
+        app: build_router_with_state(state.clone()),
+        state,
         email,
         sessions,
         accounts,
@@ -93,6 +102,15 @@ pub async fn post_json(
 
 pub async fn get_json(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
     send_json(app, "GET", uri, Value::Null, token).await
+}
+
+pub async fn put_json(
+    app: &Router,
+    uri: &str,
+    body: Value,
+    token: Option<&str>,
+) -> (StatusCode, Value) {
+    send_json(app, "PUT", uri, body, token).await
 }
 
 pub async fn delete_json(app: &Router, uri: &str, token: Option<&str>) -> (StatusCode, Value) {
