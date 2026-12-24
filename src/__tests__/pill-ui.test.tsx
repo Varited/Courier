@@ -1,6 +1,7 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { skipWelcome } from '../test-setup';
 import App from '../App';
 import { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../lib/api';
 
@@ -63,6 +64,7 @@ function signIn() {
 
 beforeEach(() => {
   localStorage.clear();
+  skipWelcome();
   live.listeners.clear();
   live.initiateTransfer.mockReset();
 });

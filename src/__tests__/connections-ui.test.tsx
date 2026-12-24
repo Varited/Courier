@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { skipWelcome } from '../test-setup';
 import App from '../App';
 import { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../lib/api';
 
@@ -68,6 +69,7 @@ function seedSession() {
 
 beforeEach(() => {
   localStorage.clear();
+  skipWelcome();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('WebSocket', SilentWebSocket);

@@ -14,7 +14,10 @@ pub enum PillStyle {
     Notch,
     /// A Liquid Glass capsule, for Macs without a notch.
     Glass,
-    /// A solid capsule that can be moved anywhere (Windows and Linux).
+    /// A capsule on the Windows taskbar, which opens away from it.
+    Taskbar,
+    /// A solid capsule that can be moved anywhere (Linux, and Windows when the
+    /// taskbar hides itself or stands on its side).
     Floating,
 }
 
@@ -48,6 +51,8 @@ pub struct PillShell {
     pub style: PillStyle,
     pub notch_width: f64,
     pub notch_height: f64,
+    /// Taskbar thickness in logical pixels, or 0 off a taskbar.
+    pub dock_height: f64,
     pub anchor: Anchor,
     pub side: Side,
 }
@@ -82,6 +87,53 @@ impl Rect {
             x: self.x.clamp(area.x, max_x),
             y: self.y.clamp(area.y, max_y),
             ..self
+        }
+    }
+}
+
+/// A taskbar the pill can rest on, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dock {
+    pub bar: Rect,
+    /// The pill stays left of this: where the tray and clock begin.
+    pub limit: f64,
+    pub anchor: Anchor,
+}
+
+impl Dock {
+    /// `None` for a taskbar down the side of the screen, or one with no height.
+    pub fn new(bar: Rect, tray: Option<Rect>, screen: (f64, f64)) -> Option<Self> {
+        if bar.width <= bar.height || bar.height < 1.0 {
+            return None;
+        }
+        let end = bar.x + bar.width;
+        Some(Self {
+            bar,
+            limit: tray
+                .map(|tray| tray.x)
+                .filter(|x| *x > bar.x + bar.width / 2.0 && *x < end)
+                .unwrap_or(end),
+            anchor: if bar.y + bar.height / 2.0 < screen.1 / 2.0 {
+                Anchor::Top
+            } else {
+                Anchor::Bottom
+            },
+        })
+    }
+
+    /// Where a pill window of this size rests. `right` is where the user left
+    /// its right edge; without one it sits beside the tray.
+    pub fn place(&self, width: f64, height: f64, right: Option<f64>) -> Rect {
+        let furthest = (self.bar.x + width).min(self.limit);
+        let right = right.unwrap_or(self.limit).clamp(furthest, self.limit);
+        Rect {
+            x: right - width,
+            y: match self.anchor {
+                Anchor::Top => self.bar.y,
+                Anchor::Bottom => self.bar.y + self.bar.height - height,
+            },
+            width,
+            height,
         }
     }
 }
@@ -204,6 +256,57 @@ mod tests {
         }
     }
 
+    const TASKBAR: Rect = Rect {
+        x: 0.0,
+        y: 1032.0,
+        width: 1920.0,
+        height: 48.0,
+    };
+    const TRAY: Rect = Rect {
+        x: 1700.0,
+        y: 1032.0,
+        width: 220.0,
+        height: 48.0,
+    };
+
+    #[test]
+    fn a_docked_pill_sits_beside_the_tray_and_opens_upwards() {
+        let dock = Dock::new(TASKBAR, Some(TRAY), (1920.0, 1080.0)).unwrap();
+        let rest = dock.place(128.0, 48.0, None);
+        assert_eq!((rest.x, rest.y), (1572.0, 1032.0));
+
+        let (_, side) = anchors_for(rest, SCREEN, 400.0);
+        let open = resized(rest, 400.0, 300.0, dock.anchor, side);
+        assert_eq!(open.y + open.height, 1080.0);
+        assert!(open.x + open.width <= 1920.0);
+        assert_eq!(resized(open, 128.0, 48.0, dock.anchor, side), rest);
+    }
+
+    #[test]
+    fn a_docked_pill_stays_where_it_is_dragged_but_never_over_the_tray() {
+        let dock = Dock::new(TASKBAR, Some(TRAY), (1920.0, 1080.0)).unwrap();
+        assert_eq!(dock.place(128.0, 48.0, Some(600.0)).x, 472.0);
+        assert_eq!(dock.place(128.0, 48.0, Some(1900.0)).x, 1572.0);
+        assert_eq!(dock.place(128.0, 48.0, Some(-50.0)).x, 0.0);
+    }
+
+    #[test]
+    fn only_a_level_taskbar_can_hold_the_pill() {
+        let side = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 60.0,
+            height: 1080.0,
+        };
+        assert_eq!(Dock::new(side, None, (1920.0, 1080.0)), None);
+
+        let top = Rect { y: 0.0, ..TASKBAR };
+        let dock = Dock::new(top, None, (1920.0, 1080.0)).unwrap();
+        assert_eq!(dock.anchor, Anchor::Top);
+        // With no tray to be found, the end of the bar will do.
+        assert_eq!(dock.place(128.0, 48.0, None).x, 1792.0);
+    }
+
     #[test]
     fn clamping_respects_a_second_monitor() {
         let second = Rect {
@@ -248,6 +351,7 @@ mod tests {
                 style: PillStyle::Notch,
                 notch_width: 185.0,
                 notch_height: 32.0,
+                dock_height: 0.0,
                 anchor: Anchor::Top,
                 side: Side::Center,
             },
@@ -261,6 +365,7 @@ mod tests {
                     "style": "notch",
                     "notchWidth": 185.0,
                     "notchHeight": 32.0,
+                    "dockHeight": 0.0,
                     "anchor": "top",
                     "side": "center",
                 }

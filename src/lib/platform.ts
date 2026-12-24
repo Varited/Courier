@@ -83,6 +83,25 @@ export async function toggleMainWindow(): Promise<void> {
   }
 }
 
+/** Shows the main window, whatever it was doing. */
+export async function openMainWindow(): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_main_window');
+}
+
+/** Fires when the main window is closed, which only puts it away. */
+export async function listenMainHidden(onHidden: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen('main:hidden', onHidden);
+}
+
+/** Lets clicks fall through the pill window while there is no pill in it. */
+export async function setPillClickThrough(through: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().setIgnoreCursorEvents(through);
+}
+
 export async function getPillPosition(): Promise<PillPosition | null> {
   if (isTauriRuntime()) {
     return invoke<PillPosition | null>('get_pill_position');
@@ -117,7 +136,7 @@ export async function shapePillGlass(shape: PillGlassShape): Promise<void> {
 }
 
 /** How the pill sits on screen. See `docs/contracts.md`. */
-export type PillStyle = 'notch' | 'glass' | 'floating';
+export type PillStyle = 'notch' | 'glass' | 'taskbar' | 'floating';
 
 /** What the OS paints behind the web content, if anything. */
 export type ShellMaterial = 'liquid-glass' | 'vibrancy' | 'mica' | 'none';
@@ -130,17 +149,19 @@ export interface ShellInfo {
     /** Physical notch size in points. Zero when there is no notch. */
     notchWidth: number;
     notchHeight: number;
+    /** Taskbar thickness in logical pixels. Zero when the pill is not on one. */
+    dockHeight: number;
     /** The edges that stay planted while the pill grows. */
     anchor: 'top' | 'bottom';
     side: 'left' | 'center' | 'right';
   };
 }
 
-const PILL_STYLES: PillStyle[] = ['notch', 'glass', 'floating'];
+const PILL_STYLES: PillStyle[] = ['notch', 'glass', 'taskbar', 'floating'];
 
 /**
  * Browsers cannot see a notch, so Macs get the notch island and everyone else
- * the floating pill. `?pill=notch|glass|floating` previews the other shells.
+ * the floating pill. `?pill=notch|glass|taskbar|floating` previews the other shells.
  */
 export function browserShellInfo(
   os: HostPlatform = detectBrowserPlatform(),
@@ -156,7 +177,8 @@ export function browserShellInfo(
       style,
       notchWidth: style === 'notch' ? 172 : 0,
       notchHeight: style === 'notch' ? 34 : 0,
-      anchor: 'top',
+      dockHeight: style === 'taskbar' ? 48 : 0,
+      anchor: style === 'taskbar' ? 'bottom' : 'top',
       side: 'center',
     },
   };
@@ -189,9 +211,16 @@ export async function listenSync(onSync: () => void): Promise<() => void> {
   const { listen } = await import('@tauri-apps/api/event');
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   const own = getCurrentWindow().label;
-  return listen<{ from: string }>(SYNC_EVENT, (event) => {
+  const unlisten = await listen<{ from: string }>(SYNC_EVENT, (event) => {
     if (event.payload.from !== own) onSync();
   });
+  // The nudge can outrun the write it is about, because each window has its own
+  // process. The storage event only fires once the new value can be read here.
+  window.addEventListener('storage', onSync);
+  return () => {
+    unlisten();
+    window.removeEventListener('storage', onSync);
+  };
 }
 
 /** Native window materials follow the app's theme rather than the page's. */
@@ -255,6 +284,11 @@ export async function saveReceivedFile(
 
 export async function startWindowDrag(): Promise<void> {
   if (!isTauriRuntime()) return;
+  // The pill's shell has to know a drag from its own moves, to dock it again.
+  if ((await getShellWindow()) === 'pill') {
+    await invoke('drag_pill');
+    return;
+  }
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   await getCurrentWindow().startDragging();
 }

@@ -1,12 +1,12 @@
 import { motion } from 'motion/react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { getLaunchAtLogin, platformDeviceLabel, setLaunchAtLogin } from '../../lib/platform';
 import type { ThemePreference } from '../../lib/prefs';
 import { useShell } from '../../lib/useShell';
 import { useCourierStore } from '../../state/courier-store';
-import { Button } from '../ui';
+import { Button, Row, Switch } from '../ui';
 import { Group, Page } from './Page';
 
 const THEMES: { value: ThemePreference; label: string }[] = [
@@ -14,40 +14,6 @@ const THEMES: { value: ThemePreference; label: string }[] = [
   { value: 'light', label: 'Day' },
   { value: 'dark', label: 'Night' },
 ];
-
-function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2.5">
-      <div>
-        <p className="font-medium">{label}</p>
-        {detail && <p className="text-[13px] text-ink-2">{detail}</p>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-label={label}
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        'flex h-6.5 w-11 items-center rounded-full p-0.5 transition-colors duration-200',
-        checked ? 'justify-end bg-blue' : 'justify-start bg-ink-2/45',
-      )}
-    >
-      <motion.span
-        layout
-        transition={{ type: 'spring', stiffness: 600, damping: 34 }}
-        className="h-5.5 w-5.5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.3)]"
-      />
-    </button>
-  );
-}
 
 function Devices() {
   const [devices, setDevices] = useState<Array<{ id: string; device_name: string }> | null>(null);
@@ -155,6 +121,9 @@ export function SettingsScreen() {
             onChange={store.setNotificationsEnabled}
           />
         </Row>
+        <Row label="Sounds" detail="A knock when a file arrives, and a tone for sent or failed">
+          <Switch label="Sounds" checked={store.soundsEnabled} onChange={store.setSoundsEnabled} />
+        </Row>
         {launch !== null && (
           <Row
             label="Open at login"
@@ -163,6 +132,14 @@ export function SettingsScreen() {
             <Switch label="Open at login" checked={launch} onChange={(on) => void changeLaunch(on)} />
           </Row>
         )}
+      </Group>
+
+      <Group title="Welcome">
+        <Row label="First-run tour" detail="The opening, the theme, the pill and a practice send">
+          <Button small onClick={store.replayWelcome}>
+            Play again
+          </Button>
+        </Row>
       </Group>
 
       {store.authUser && <Devices />}

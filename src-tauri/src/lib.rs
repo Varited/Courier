@@ -2,6 +2,8 @@ mod shell;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod taskbar;
 
 use std::collections::HashSet;
 use std::fs;
@@ -59,6 +61,15 @@ struct PillState {
     /// Where the pill window should be. Kept here because GTK applies sizes
     /// later than it is asked to, and reports the old one until then.
     rect: Rect,
+    /// Where the user left the right edge of a docked pill.
+    #[cfg(target_os = "windows")]
+    dock_right: Option<f64>,
+    /// The user has hold of the pill, so its moves are theirs and not ours.
+    #[cfg(target_os = "windows")]
+    held: bool,
+    /// Out of the way of something full screen.
+    #[cfg(target_os = "windows")]
+    stepped_aside: bool,
 }
 
 impl Default for ShellState {
@@ -71,6 +82,7 @@ impl Default for ShellState {
                     style: PillStyle::Floating,
                     notch_width: 0.0,
                     notch_height: 0.0,
+                    dock_height: 0.0,
                     anchor: Anchor::Bottom,
                     side: Side::Center,
                 },
@@ -82,6 +94,12 @@ impl Default for ShellState {
                 width: RESTING_SIZE.0,
                 height: RESTING_SIZE.1,
             },
+            #[cfg(target_os = "windows")]
+            dock_right: None,
+            #[cfg(target_os = "windows")]
+            held: false,
+            #[cfg(target_os = "windows")]
+            stepped_aside: false,
         }))
     }
 }
@@ -131,6 +149,20 @@ fn toggle_main_window(app: AppHandle) -> Result<(), String> {
     } else {
         show_main_window(&app)
     }
+}
+
+/// Shows the main window, for a page in it that must be seen.
+#[tauri::command]
+fn open_main_window(app: AppHandle) -> Result<(), String> {
+    show_main_window(&app)
+}
+
+/// Hands the pill to the OS to be dragged by the pointer.
+#[tauri::command]
+fn drag_pill(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    with_pill(&app, |state| state.held = true)?;
+    window(&app, "pill")?.start_dragging().map_err(text)
 }
 
 #[tauri::command]
@@ -471,7 +503,13 @@ fn default_pill_position(
             x: x + spare_x / 2.0,
             y,
         },
-        PillStyle::Floating => PillPosition {
+        // Linux panels differ too much to sit on one. The top middle is free on
+        // nearly every desktop, right under the clock on GNOME.
+        PillStyle::Floating if cfg!(target_os = "linux") => PillPosition {
+            x: x + spare_x / 2.0,
+            y,
+        },
+        PillStyle::Floating | PillStyle::Taskbar => PillPosition {
             x: x + spare_x,
             y: y + spare_y,
         },
@@ -488,17 +526,23 @@ fn pill_settled(app: &AppHandle) -> Result<(), String> {
     if style == PillStyle::Notch || rect.height > (COLLAPSED_HEIGHT * scale).ceil() {
         return Ok(());
     }
-    remember_position(
-        app,
-        PillPosition {
-            x: rect.x,
-            y: rect.y,
-        },
-    )?;
+    let docked = style == PillStyle::Taskbar;
+    if !docked {
+        remember_position(
+            app,
+            PillPosition {
+                x: rect.x,
+                y: rect.y,
+            },
+        )?;
+    }
     let (anchor, side) = shell::anchors_for(rect, area_for(&pill, rect)?, OPEN_WIDTH * scale);
     let changed = with_pill(app, |state| {
         let before = state.info.clone();
-        state.info.pill.anchor = anchor;
+        // A docked pill always opens away from its taskbar.
+        if !docked {
+            state.info.pill.anchor = anchor;
+        }
         state.info.pill.side = side;
         (state.info != before).then(|| state.info.clone())
     })?;
@@ -512,6 +556,11 @@ fn pill_settled(app: &AppHandle) -> Result<(), String> {
 /// and, on a Mac, whenever the attached screens change.
 fn place_pill(app: &AppHandle) -> Result<(), String> {
     let pill = window(app, "pill")?;
+
+    #[cfg(target_os = "windows")]
+    if let Some(dock) = taskbar::find() {
+        return dock_pill(app, &pill, dock);
+    }
 
     #[cfg(target_os = "macos")]
     let (style, notch_width, notch_height) = {
@@ -533,6 +582,7 @@ fn place_pill(app: &AppHandle) -> Result<(), String> {
             style,
             notch_width,
             notch_height,
+            dock_height: 0.0,
             anchor: if style == PillStyle::Floating {
                 Anchor::Bottom
             } else {
@@ -570,6 +620,118 @@ fn place_pill(app: &AppHandle) -> Result<(), String> {
     }
     app.emit("shell:changed", info).map_err(text)?;
     pill_settled(app)
+}
+
+/// Lines the resting pill up with the taskbar. An open one is left alone: it is
+/// anchored there already and comes back to the same spot.
+#[cfg(target_os = "windows")]
+fn dock_pill(app: &AppHandle, pill: &WebviewWindow, dock: shell::Dock) -> Result<(), String> {
+    let scale = pill.scale_factor().map_err(text)?;
+    let (info, moved) = with_pill(app, |state| {
+        let before = (state.info.clone(), state.rect);
+        let arriving = state.info.pill.style != PillStyle::Taskbar;
+        state.info.pill = PillShell {
+            style: PillStyle::Taskbar,
+            notch_width: 0.0,
+            notch_height: 0.0,
+            dock_height: dock.bar.height / scale,
+            anchor: dock.anchor,
+            side: state.info.pill.side,
+        };
+        if arriving || state.rect.height <= (COLLAPSED_HEIGHT * scale).ceil() {
+            let height = if arriving {
+                dock.bar.height
+            } else {
+                state.rect.height
+            };
+            state.rect = dock.place(state.rect.width, height, state.dock_right);
+        }
+        (
+            (state.info != before.0).then(|| state.info.clone()),
+            (state.rect != before.1).then_some(state.rect),
+        )
+    })?;
+    if let Some(rect) = moved {
+        put_pill(pill, rect)?;
+    }
+    if let Some(info) = info {
+        app.emit("shell:changed", info).map_err(text)?;
+    }
+    pill_settled(app)
+}
+
+#[cfg(target_os = "windows")]
+fn dock_store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(text)?
+        .join("pill-dock.json"))
+}
+
+/// Keeps the pill on the taskbar as it moves, resizes, gains tray icons, goes
+/// away or comes back with Explorer.
+///
+/// Windows announces none of that to other programs, so this looks. It is a few
+/// cheap calls, and it only touches the pill when something is different.
+#[cfg(target_os = "windows")]
+fn tend_pill(app: &AppHandle) -> Result<(), String> {
+    let pill = window(app, "pill")?;
+
+    let covered = taskbar::covered_by_full_screen();
+    let aside = with_pill(app, |state| state.stepped_aside)?;
+    if covered && !aside && pill.is_visible().map_err(text)? {
+        with_pill(app, |state| state.stepped_aside = true)?;
+        return pill.hide().map_err(text);
+    }
+    if !covered && aside {
+        with_pill(app, |state| state.stepped_aside = false)?;
+        pill.show().map_err(text)?;
+    }
+    if covered {
+        return Ok(());
+    }
+
+    let (style, held) = with_pill(app, |state| (state.info.pill.style, state.held))?;
+    if held {
+        if taskbar::dragging() {
+            return Ok(());
+        }
+        // Let go. A docked pill keeps its new place along the bar and drops back
+        // onto it, however far it was pulled away.
+        let position = pill.outer_position().map_err(text)?;
+        let right = with_pill(app, |state| {
+            state.held = false;
+            state.rect.x = position.x as f64;
+            state.rect.y = position.y as f64;
+            if style == PillStyle::Taskbar {
+                state.dock_right = Some(state.rect.x + state.rect.width);
+            }
+            state.dock_right
+        })?;
+        if let (PillStyle::Taskbar, Some(right)) = (style, right) {
+            let payload = serde_json::to_vec(&right).map_err(text)?;
+            fs::write(dock_store_path(app)?, payload).map_err(text)?;
+            // An open pill drops back too, with the edge it hangs from in place.
+            if let Some(dock) = taskbar::find() {
+                let rect = with_pill(app, |state| {
+                    state.rect = dock.place(state.rect.width, state.rect.height, Some(right));
+                    state.rect
+                })?;
+                put_pill(&pill, rect)?;
+            }
+        }
+    }
+
+    match taskbar::find() {
+        Some(dock) => {
+            dock_pill(app, &pill, dock)?;
+            taskbar::raise_above(pill.hwnd().map_err(text)?.0);
+        }
+        None if style == PillStyle::Taskbar => place_pill(app)?,
+        None => {}
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -642,14 +804,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// On the very first run, opens the main window to sign in and, in release
-/// builds, turns on launch at login. Settings can turn that off again.
+/// On the very first run of a release build, turns on launch at login. Settings
+/// can turn that off again. The welcome opens its own window once it has loaded,
+/// so there is never an empty one to look at.
 fn welcome_once(app: &AppHandle) -> Result<(), String> {
     let marker = app.path().app_config_dir().map_err(text)?.join("welcomed");
     if marker.exists() {
         return Ok(());
     }
-    show_main_window(app)?;
     #[cfg(not(debug_assertions))]
     {
         let _ = app.autolaunch().enable();
@@ -668,13 +830,27 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
             let _ = hidden.hide();
+            let _ = hidden.emit("main:hidden", ());
         }
     });
 
+    #[cfg(target_os = "windows")]
+    {
+        let saved = dock_store_path(app)
+            .ok()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|raw| serde_json::from_slice(&raw).ok());
+        with_pill(app, |state| state.dock_right = saved)?;
+    }
     place_pill(app)?;
     let handle = app.clone();
     window(app, "pill")?.on_window_event(move |event| {
         if let WindowEvent::Moved(position) = event {
+            // On the taskbar only `tend_pill` says where the pill is.
+            let docked = with_pill(&handle, |state| state.info.pill.style == PillStyle::Taskbar);
+            if docked.unwrap_or(false) {
+                return;
+            }
             let _ = with_pill(&handle, |state| {
                 state.rect.x = position.x as f64;
                 state.rect.y = position.y as f64;
@@ -691,6 +867,21 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
         });
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let app = handle.clone();
+            let sent = handle.run_on_main_thread(move || {
+                let _ = tend_pill(&app);
+            });
+            if sent.is_err() {
+                return;
+            }
+        });
+    }
+
     // Some Linux desktops have no tray. The pill still works without it.
     if let Err(err) = build_tray(app) {
         eprintln!("[courier] no system tray: {err}");
@@ -700,6 +891,15 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A Wayland window may neither place itself nor stay on top, and the pill
+    // needs both. XWayland, where there is one, still allows them.
+    #[cfg(target_os = "linux")]
+    {
+        let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        if set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
@@ -720,6 +920,8 @@ pub fn run() {
             get_platform,
             get_shell_info,
             toggle_main_window,
+            open_main_window,
+            drag_pill,
             get_pill_position,
             set_pill_position,
             resize_pill,

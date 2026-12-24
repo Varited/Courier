@@ -221,3 +221,76 @@ export function useFilePicker(onPick: (file: SelectedFile) => void) {
   );
   return { open, element };
 }
+
+/* ---------- Settings rows ---------- */
+
+export function Row({ label, detail, children }: { label: string; detail?: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-2 py-2.5">
+      <div>
+        <p className="font-medium">{label}</p>
+        {detail && <p className="text-[13px] text-ink-2">{detail}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-label={label}
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        'flex h-6.5 w-11 items-center rounded-full p-0.5 transition-colors duration-200',
+        checked ? 'justify-end bg-blue' : 'justify-start bg-ink-2/45',
+      )}
+    >
+      <motion.span
+        layout
+        transition={{ type: 'spring', stiffness: 600, damping: 34 }}
+        className="h-5.5 w-5.5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.3)]"
+      />
+    </button>
+  );
+}
+
+/* ---------- Good and bad news ---------- */
+
+/** A tick or a cross that draws itself. The shape says it as well as the colour. */
+export function VerdictMark({ tone, size = 40 }: { tone: 'good' | 'bad'; size?: number }) {
+  const reduceMotion = useReducedMotion();
+  const draw = (delay: number) => ({
+    initial: reduceMotion ? false : { pathLength: 0, opacity: 0 },
+    animate: { pathLength: 1, opacity: 1 },
+    transition: { pathLength: { delay, duration: 0.26, ease: 'easeOut' }, opacity: { delay, duration: 0.01 } },
+  } as const);
+  return (
+    <motion.svg
+      width={size}
+      height={size}
+      viewBox="0 0 40 40"
+      fill="none"
+      aria-hidden="true"
+      className={cn('shrink-0', tone === 'good' ? 'text-ok' : 'text-red')}
+      initial={reduceMotion ? false : { scale: 0.3, rotate: tone === 'good' ? -40 : 25 }}
+      animate={{ scale: 1, rotate: 0 }}
+      transition={{ type: 'spring', stiffness: 460, damping: 17 }}
+    >
+      <circle cx="20" cy="20" r="18" fill="currentColor" />
+      <g stroke="var(--verdict-ink)" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round">
+        {tone === 'good' ? (
+          <motion.path d="M12 20.8 L17.6 26.4 L28.4 14.6" {...draw(0.14)} />
+        ) : (
+          <>
+            <motion.path d="M14 14 L26 26" {...draw(0.12)} />
+            <motion.path d="M26 14 L14 26" {...draw(0.26)} />
+          </>
+        )}
+      </g>
+    </motion.svg>
+  );
+}

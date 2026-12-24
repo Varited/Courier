@@ -29,6 +29,7 @@ import {
 import {
   broadcastSync,
   getHostPlatform,
+  getShellWindow,
   listenSync,
   notify,
   platformDeviceLabel,
@@ -37,6 +38,7 @@ import {
   setNativeTheme,
 } from '../lib/platform';
 import { formatBytes } from '../lib/format';
+import { play, setSoundEnabled } from '../lib/sound';
 import { loadPreferences, savePreferences, type ThemePreference } from '../lib/prefs';
 import { canTransition } from '../lib/transfer/stateMachine';
 import {
@@ -62,6 +64,18 @@ export interface Notice {
   title: string;
   detail: string;
 }
+
+/** How the last transfer ended. Everything that turns green or red reads this. */
+export interface Verdict {
+  id: number;
+  tone: 'good' | 'bad';
+  title: string;
+  detail: string;
+  transferId?: string;
+}
+
+/** How long a verdict colours the window, in milliseconds. */
+const VERDICT_MS = 5200;
 
 /** `'demo'` = preview data, `'live'` = signed in against the real backend. */
 export type StoreMode = 'demo' | 'live';
@@ -107,6 +121,17 @@ interface CourierStoreValue {
   acceptIncoming: (item?: InboxItem) => void;
   declineIncoming: (item?: InboxItem) => void;
   simulateIncoming: () => void;
+  simulateFailure: () => void;
+  verdict: Verdict | null;
+  soundsEnabled: boolean;
+  setSoundsEnabled: (enabled: boolean) => void;
+
+  /** Never been welcomed on this computer, so nothing else should show yet. */
+  isNew: boolean;
+  /** The welcome is on screen in this window. */
+  welcoming: boolean;
+  finishWelcome: () => void;
+  replayWelcome: () => void;
 
   // Auth (gap item 3)
   mode: StoreMode;
@@ -172,7 +197,13 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [incoming, setIncoming] = useState<InboxItem | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [prefs, setPrefs] = useState(loadPreferences);
-  const { theme, notifications: notificationsEnabled } = prefs;
+  const { theme, notifications: notificationsEnabled, sounds: soundsEnabled } = prefs;
+  setSoundEnabled(soundsEnabled);
+  // Someone already signed in has no need of a welcome.
+  const [wasSignedIn] = useState(hasSession);
+  const isNew = !prefs.onboarded && !wasSignedIn;
+  const [welcoming, setWelcoming] = useState(isNew);
+  const [verdict, setVerdict] = useState<Verdict | null>(null);
   const notificationsRef = useRef(notificationsEnabled);
   notificationsRef.current = notificationsEnabled;
   const [usernameQuery, setUsernameQuery] = useState('');
@@ -203,10 +234,43 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     connectionsRef.current = connections;
   }, [connections]);
 
-  const showNotice = useCallback((title: string, detail: string) => {
-    setNotice({ title, detail });
-    setPillMode('notice');
+  const judge = useCallback((tone: Verdict['tone'], title: string, detail: string, transferId?: string) => {
+    setVerdict((last) => ({ id: (last?.id ?? 0) + 1, tone, title, detail, transferId }));
+    play(tone === 'good' ? 'success' : 'failure');
   }, []);
+
+  useEffect(() => {
+    if (!verdict) return undefined;
+    const timer = window.setTimeout(() => setVerdict(null), VERDICT_MS);
+    return () => window.clearTimeout(timer);
+  }, [verdict]);
+
+  /** Something went wrong. Every notice is one. */
+  const showNotice = useCallback(
+    (title: string, detail: string, transferId?: string) => {
+      setNotice({ title, detail });
+      setPillMode('notice');
+      judge('bad', title, detail, transferId);
+    },
+    [judge],
+  );
+
+  const transfersRef = useRef(transfers);
+  transfersRef.current = transfers;
+  const showDelivered = useCallback(
+    (transferId: string) => {
+      const item = transfersRef.current.find((entry) => entry.id === transferId);
+      setSelectedFile(null);
+      setPillMode('delivered');
+      judge(
+        'good',
+        item?.direction === 'incoming' ? 'Received' : 'Delivered',
+        item ? `${item.fileName} ${item.direction === 'incoming' ? 'from' : 'to'} ${item.peer}` : '',
+        transferId,
+      );
+    },
+    [judge],
+  );
 
   // ---------------------------------------------------------------------
   // Live mode: connect the real transfer controller + signaling, load the
@@ -258,12 +322,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         ),
       );
       if (ev.state === 'completed') {
-        setPillMode('delivered');
-        setSelectedFile(null);
+        showDelivered(ev.transferId);
       } else if (ev.state === 'declined') {
-        showNotice('Declined', 'They chose not to take this file.');
+        showNotice('Declined', 'They chose not to take this file.', ev.transferId);
       } else if (ev.state === 'failed') {
-        showNotice('Transfer stopped', ev.error ?? 'The connection dropped. Send the file again.');
+        showNotice('Transfer stopped', ev.error ?? 'The connection dropped. Send the file again.', ev.transferId);
       } else if (ev.state === 'cancelled') {
         setPillMode((mode) => (mode === 'transferring' ? 'idle' : mode));
       }
@@ -300,6 +363,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setInbox((current) => [item, ...current.filter((entry) => entry.id !== item.id)]);
       setIncoming(item);
       setPillMode('incoming');
+      // Both windows hear about this file. Only one of them should knock.
+      void getShellWindow().then((where) => {
+        if (where !== 'main') play('incoming');
+      });
       if (notificationsRef.current) {
         void notify(
           `${item.from} wants to send you a file`,
@@ -381,6 +448,26 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     [updatePrefs],
   );
 
+  const setSoundsEnabled = useCallback(
+    (enabled: boolean) => {
+      updatePrefs({ sounds: enabled });
+      setSoundEnabled(enabled);
+      // Switching sound on should make one.
+      play('step', 2);
+    },
+    [updatePrefs],
+  );
+
+  const finishWelcome = useCallback(() => {
+    setWelcoming(false);
+    updatePrefs({ onboarded: true });
+  }, [updatePrefs]);
+
+  const replayWelcome = useCallback(() => {
+    setPillMode('idle');
+    setWelcoming(true);
+  }, []);
+
   useEffect(() => {
     applyResolvedTheme(theme);
     void setNativeTheme(theme).catch(() => undefined);
@@ -401,7 +488,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
 
   /** Preview data only: moves a transfer along so the UI can be seen working. */
   const runDemoTransfer = useCallback(
-    (id: string) => {
+    (id: string, dropsAt = 2) => {
       stopTicker();
       let elapsed = 0;
       const step = 80;
@@ -412,6 +499,16 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         // Ease in and out a little, so the speed readout changes like a real one.
         const eased = fraction + Math.sin(fraction * Math.PI * 2) * -0.05;
         const done = fraction >= 1;
+        if (eased >= dropsAt) {
+          stopTicker();
+          setTransfers((current) =>
+            current.map((item) => (item.id === id ? { ...item, state: 'failed', speedBps: 0 } : item)),
+          );
+          setSelectedFile(null);
+          setRecipient(null);
+          showNotice('Transfer stopped', 'The connection dropped. Send the file again.', id);
+          return;
+        }
         setTransfers((current) =>
           current.map((item) => {
             if (item.id !== id) return item;
@@ -428,13 +525,12 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         );
         if (done) {
           stopTicker();
-          setSelectedFile(null);
           setRecipient(null);
-          setPillMode('delivered');
+          showDelivered(id);
         }
       }, step);
     },
-    [stopTicker],
+    [showDelivered, showNotice, stopTicker],
   );
 
   const dropFile = useCallback((file: SelectedFile) => {
@@ -458,6 +554,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     const person = connections.find((entry) => entry.username === username);
     const controller = liveRef.current?.controller;
     setDragActive(false);
+    play('send');
 
     if (authUser) {
       // Signed in: only real bytes over a real connection. Never simulate here.
@@ -618,7 +715,28 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     setIncoming(next);
     setInbox((current) => [next, ...current]);
     setPillMode('incoming');
+    play('incoming');
   }, []);
+
+  /** Preview data only: a send that breaks off part of the way. */
+  const simulateFailure = useCallback(() => {
+    const person = connections.find((entry) => entry.online);
+    if (!person) return;
+    const transfer: TransferItem = {
+      id: `tx-${Date.now()}`,
+      peer: person.username,
+      fileName: 'long-video.mov',
+      fileSize: 420_000_000,
+      direction: 'outgoing',
+      state: 'accepted',
+      route: 'direct',
+      bytesTransferred: 0,
+    };
+    setTransfers((current) => [transfer, ...current]);
+    setPillMode('transferring');
+    play('send');
+    runDemoTransfer(transfer.id, 0.42);
+  }, [connections, runDemoTransfer]);
 
   // The pill and the main window are separate webviews with their own store.
   // Preferences and the session live in shared storage, so re-read on a nudge.
@@ -910,6 +1028,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       acceptIncoming,
       declineIncoming,
       simulateIncoming,
+      simulateFailure,
+      verdict,
+      soundsEnabled,
+      setSoundsEnabled,
+      isNew,
+      welcoming,
+      finishWelcome,
+      replayWelcome,
       mode: isLive ? 'live' : 'demo',
       authUser,
       authBusy,
@@ -955,6 +1081,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       acceptIncoming,
       declineIncoming,
       simulateIncoming,
+      simulateFailure,
+      verdict,
+      soundsEnabled,
+      setSoundsEnabled,
+      isNew,
+      welcoming,
+      finishWelcome,
+      replayWelcome,
       isLive,
       authUser,
       authBusy,

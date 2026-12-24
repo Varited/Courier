@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { pillShape, windowSize, WINDOW_MARGIN } from '../components/pill/geometry';
+import { pillShape, windowPadding, windowSize, WINDOW_MARGIN } from '../components/pill/geometry';
 import { flightPath, homeSpot, pointOn, spotsFor } from '../lib/flight';
 import { browserShellInfo } from '../lib/platform';
 
-const NOTCH = { style: 'notch' as const, notchWidth: 185, notchHeight: 32 };
-const FLOATING = { style: 'floating' as const, notchWidth: 0, notchHeight: 0 };
+const NOTCH = { style: 'notch' as const, notchWidth: 185, notchHeight: 32, dockHeight: 0 };
+const FLOATING = { style: 'floating' as const, notchWidth: 0, notchHeight: 0, dockHeight: 0 };
+const TASKBAR = { style: 'taskbar' as const, notchWidth: 0, notchHeight: 0, dockHeight: 48 };
 
 describe('pill per platform', () => {
   it('gives Macs the notch island and everyone else the floating pill', () => {
@@ -38,8 +39,30 @@ describe('pill per platform', () => {
 
   it('touches the top of the screen only in a notch', () => {
     const shape = { width: 200, height: 40, radius: 20, bar: 40 };
-    expect(windowSize(shape, 'notch').height).toBe(40 + WINDOW_MARGIN);
-    expect(windowSize(shape, 'glass').height).toBe(40 + WINDOW_MARGIN * 2);
+    expect(windowSize(shape, NOTCH).height).toBe(40 + WINDOW_MARGIN);
+    expect(windowSize(shape, FLOATING).height).toBe(40 + WINDOW_MARGIN * 2);
+  });
+});
+
+describe('pill on a taskbar', () => {
+  it('fits inside the taskbar at rest, and its window covers nothing above it', () => {
+    for (const dockHeight of [30, 40, 48, 60]) {
+      const shape = pillShape('idle', { ...TASKBAR, dockHeight }, 200, true);
+      expect(shape.height).toBeLessThan(dockHeight);
+      expect(windowSize(shape, { style: 'taskbar', dockHeight }).height).toBe(dockHeight);
+    }
+  });
+
+  it('keeps the same gap below it when it opens', () => {
+    const open = pillShape('compose', TASKBAR, 210, false);
+    const { height } = windowSize(open, TASKBAR);
+    const below = windowPadding({ ...TASKBAR, anchor: 'bottom' }).paddingBlock as number;
+    expect(below).toBe((48 - open.bar) / 2);
+    expect(height).toBeGreaterThan(open.height + below);
+  });
+
+  it('opens upwards in the preview', () => {
+    expect(browserShellInfo('windows', '?pill=taskbar').pill).toMatchObject({ anchor: 'bottom', dockHeight: 48 });
   });
 });
 

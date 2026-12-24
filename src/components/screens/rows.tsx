@@ -1,4 +1,4 @@
-import { FolderOpen, X } from 'lucide-react';
+import { CircleCheck, CircleX, FolderOpen, X } from 'lucide-react';
 import { formatBytes, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/demo';
 import { openFileLocation } from '../../lib/platform';
@@ -57,7 +57,13 @@ export function TransferRow({ item }: { item: TransferItem }) {
             <X size={15} /> Cancel
           </Button>
         ) : (
-          <span className={`shrink-0 text-[13px] ${MISSED.includes(item.state) ? 'text-red' : 'text-ink-2'}`}>
+          <span
+            className={`flex shrink-0 items-center gap-1.5 text-[13px] font-medium ${
+              item.state === 'completed' ? 'text-ok' : MISSED.includes(item.state) ? 'text-red' : 'text-ink-2'
+            }`}
+          >
+            {item.state === 'completed' && <CircleCheck size={15} aria-hidden="true" />}
+            {MISSED.includes(item.state) && <CircleX size={15} aria-hidden="true" />}
             {OUTCOME[item.state]}
           </span>
         )}

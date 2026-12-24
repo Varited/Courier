@@ -18,6 +18,7 @@ import {
   Postmark,
   Stamp,
   useFilePicker,
+  VerdictMark,
 } from '../ui';
 
 /** Online first, so the people you can reach right now are under the pointer. */
@@ -109,7 +110,7 @@ function ExpandedView() {
       </div>
       {store.mode === 'demo' && (
         <div className="flex items-center gap-1 border-t border-line pt-2 text-[13px] text-ink-2">
-          <span className="flex-1">Try it</span>
+          <span className="flex-1">Try</span>
           <Button
             small
             kind="quiet"
@@ -119,6 +120,9 @@ function ExpandedView() {
           </Button>
           <Button small kind="quiet" onClick={store.simulateIncoming}>
             Sample request
+          </Button>
+          <Button small kind="quiet" onClick={store.simulateFailure}>
+            Failure
           </Button>
         </div>
       )}
@@ -242,7 +246,12 @@ function DeliveredView() {
   const incoming = transfer.direction === 'incoming';
   return (
     <div className="flex items-center gap-4">
-      <Postmark word={incoming ? 'RECEIVED' : 'DELIVERED'} size={76} />
+      <span className="relative text-ok">
+        <Postmark word={incoming ? 'RECEIVED' : 'DELIVERED'} size={76} />
+        <span className="absolute -bottom-1 left-13">
+          <VerdictMark tone="good" size={28} />
+        </span>
+      </span>
       <div className="min-w-0 flex-1">
         <p className="truncate font-semibold">{transfer.fileName}</p>
         <p className="truncate text-[13px] text-ink-2">
@@ -260,13 +269,21 @@ function DeliveredView() {
 
 function NoticeView() {
   const { notice, setPillMode } = useCourierStore();
+  const reduceMotion = useReducedMotion();
   if (!notice) return null;
   return (
     <div role="alert" className="space-y-3">
-      <div>
-        <p className="font-semibold">{notice.title}</p>
-        <p className="mt-0.5 text-ink-2">{notice.detail}</p>
-      </div>
+      <motion.div
+        className="flex items-start gap-3"
+        animate={reduceMotion ? undefined : { x: [0, -10, 9, -7, 5, -2, 0] }}
+        transition={{ duration: 0.5, delay: 0.12 }}
+      >
+        <VerdictMark tone="bad" size={38} />
+        <div className="min-w-0">
+          <p className="font-semibold text-red">{notice.title}</p>
+          <p className="mt-0.5 text-ink-2">{notice.detail}</p>
+        </div>
+      </motion.div>
       <Button small className="w-full" onClick={() => setPillMode('idle')}>
         Close
       </Button>

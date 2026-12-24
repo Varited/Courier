@@ -54,6 +54,52 @@ function Flight({ path, transfer }: { path: FlightPath; transfer: TransferItem }
   );
 }
 
+/** A send that broke off: the envelope drops out of the sky where it was. */
+function Fall({ path, at }: { path: FlightPath; at: number }) {
+  const reduceMotion = useReducedMotion();
+  const spot = pointOn(path, at);
+  if (reduceMotion) return null;
+  return (
+    <motion.g
+      initial={{ x: spot.x, y: spot.y, rotate: 0, opacity: 1 }}
+      animate={{ x: spot.x + 46, y: [spot.y, spot.y - 22, spot.y + 190], rotate: 250, opacity: [1, 1, 0] }}
+      transition={{ duration: 1.05, times: [0, 0.22, 1], ease: ['easeOut', 'easeIn'] }}
+    >
+      <g transform="translate(-24 -16)">
+        <Envelope width={48} />
+      </g>
+    </motion.g>
+  );
+}
+
+/** How a flight ended: the whole route in green, or red shrinking back to its start. */
+function Outcome({ good, transfer, path }: { good: boolean; transfer: TransferItem; path: FlightPath }) {
+  const incoming = transfer.direction === 'incoming';
+  const flown = transfer.bytesTransferred / transfer.fileSize;
+  // The curve is drawn from you outwards, so a file on its way in runs down it.
+  const stretch = (length: number) => ({ pathLength: length, pathOffset: incoming ? 1 - length : 0 });
+  const drawing = { duration: good ? 0.6 : 1.4, ease: 'easeOut' as const };
+  return (
+    <>
+      <motion.path
+        d={pathData(path)}
+        fill="none"
+        stroke={good ? 'var(--ok)' : 'var(--red)'}
+        strokeWidth="4"
+        strokeLinecap="round"
+        initial={{ ...stretch(good ? 0 : flown), opacity: 1 }}
+        animate={{ ...stretch(good ? 1 : 0), opacity: [1, 1, 0] }}
+        transition={{
+          pathLength: drawing,
+          pathOffset: drawing,
+          opacity: { duration: 3, times: [0, 0.7, 1] },
+        }}
+      />
+      {!good && <Fall path={path} at={incoming ? 1 - flown : flown} />}
+    </>
+  );
+}
+
 function PersonSpot({
   person,
   at,
@@ -106,7 +152,7 @@ function PersonSpot({
       <span className="pointer-events-none relative">
         <Stamp name={person.username} size={size} dimmed={!person.online} />
         {marked && (
-          <span className="absolute -left-3 -top-3 text-ink">
+          <span className="absolute -left-3 -top-3 text-ok">
             <Postmark word="DELIVERED" size={80} />
           </span>
         )}
@@ -141,7 +187,9 @@ export function FlightMap() {
     .slice(0, spots.length)
     .sort((a, b) => store.connections.indexOf(a) - store.connections.indexOf(b));
   const more = store.connections.length - people.length;
-  const delivered = store.pillMode === 'delivered' ? store.transfers[0] : null;
+  const { verdict } = store;
+  const judged = verdict && store.transfers.find((item) => item.id === verdict.transferId);
+  const delivered = verdict?.tone === 'good' ? judged : null;
 
   return (
     <div ref={ref} className="absolute inset-0" data-testid="flight-map">
@@ -152,6 +200,7 @@ export function FlightMap() {
           const flying = active?.peer === person.username;
           const lit = flying || aimedAt === person.id;
           const d = pathData(path);
+          const outcome = !flying && judged?.peer === person.username ? verdict : null;
           return (
             <g key={person.id}>
               {lit ? (
@@ -177,6 +226,9 @@ export function FlightMap() {
                   strokeDasharray="2 7"
                   strokeLinecap="round"
                 />
+              )}
+              {outcome && judged && (
+                <Outcome key={outcome.id} good={outcome.tone === 'good'} transfer={judged} path={path} />
               )}
               <AnimatePresence>
                 {flying && active && <Flight key={active.id} path={path} transfer={active} />}

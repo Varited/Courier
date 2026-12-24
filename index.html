@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Courier</title>
     <link rel="icon" href="/logo.png" />
+    <script>
+      // Before the first paint: the pill's window is see-through, the first run
+      // starts dark, and a dark theme is dark from the start.
+      try {
+        const root = document.documentElement;
+        const prefs = JSON.parse(localStorage.getItem('courier.prefs') || '{}');
+        const night = matchMedia('(prefers-color-scheme: dark)').matches;
+        if (window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'pill') root.dataset.shell = 'pill';
+        else if (!prefs.onboarded && !localStorage.getItem('courier.auth.token')) root.dataset.dawn = '';
+        if (prefs.theme === 'dark' || (prefs.theme !== 'light' && night)) root.classList.add('theme-dark');
+      } catch {
+        // The app sorts all of this out itself a moment later.
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

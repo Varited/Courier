@@ -10,7 +10,7 @@ import { ConnectionsScreen } from './screens/Connections';
 import { InboxScreen, TransfersScreen } from './screens/Files';
 import { HomeScreen } from './screens/Home';
 import { SettingsScreen } from './screens/Settings';
-import { Button } from './ui';
+import { Button, VerdictMark } from './ui';
 
 const NAV: { screen: Screen; icon: typeof Inbox }[] = [
   { screen: 'Home', icon: Navigation },
@@ -127,6 +127,36 @@ export function AppShell() {
           >
             <Current />
           </motion.div>
+          <AnimatePresence>
+            {store.verdict && (
+              <span key={store.verdict.id} aria-hidden="true" className="verdict-wash" data-tone={store.verdict.tone} />
+            )}
+          </AnimatePresence>
+          {/* In a browser the pill is right there and says it already. */}
+          {shell.window === 'main' && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4" role="status">
+              <AnimatePresence mode="popLayout">
+                {store.verdict && (
+                  <motion.div
+                    key={store.verdict.id}
+                    className="flex max-w-full items-center gap-3 rounded-[16px] bg-raised py-2.5 pl-3 pr-5 shadow-[var(--shadow-2)]"
+                    initial={{ y: 60, opacity: 0, scale: 0.9 }}
+                    animate={{ y: 0, opacity: 1, scale: 1 }}
+                    exit={{ y: 24, opacity: 0, transition: { duration: 0.18 } }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  >
+                    <VerdictMark tone={store.verdict.tone} size={34} />
+                    <span className="min-w-0">
+                      <span className={cn('block font-semibold', store.verdict.tone === 'good' ? 'text-ok' : 'text-red')}>
+                        {store.verdict.title}
+                      </span>
+                      <span className="block truncate text-[13px] text-ink-2">{store.verdict.detail}</span>
+                    </span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
         </main>
       </div>
 

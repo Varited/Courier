@@ -15,7 +15,15 @@ import { VIEWS } from './views';
 const LINGER_MS: Partial<Record<PillMode, number>> = { delivered: 4200, notice: 9000 };
 
 /** Measures the view that is on screen, so the pill always fits its content. */
-function View({ mode, onHeight }: { mode: Exclude<PillMode, 'idle'>; onHeight: (height: number) => void }) {
+function View({
+  mode,
+  rising,
+  onHeight,
+}: {
+  mode: Exclude<PillMode, 'idle'>;
+  rising: boolean;
+  onHeight: (height: number) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const Content = VIEWS[mode];
   useLayoutEffect(() => {
@@ -28,7 +36,7 @@ function View({ mode, onHeight }: { mode: Exclude<PillMode, 'idle'>; onHeight: (
     return () => observer.disconnect();
   }, [onHeight]);
   return (
-    <div ref={ref} className="px-4 pb-4 pt-1.5">
+    <div ref={ref} className={cn('px-4', rising ? 'pb-1.5 pt-4' : 'pb-4 pt-1.5')}>
       <Content />
     </div>
   );
@@ -90,7 +98,7 @@ export function FloatingPill() {
   const percent = transfer ? percentOf(transfer) : 0;
   const online = store.connections.filter((person) => person.online).length;
   const shape = pillShape(mode, shell.pill, contentHeight, transfer !== null);
-  const frame = windowSize(shape, style);
+  const frame = windowSize(shape, shell.pill);
   const durationMs = reduceMotion ? 0 : MORPH.durationMs;
 
   // Grow the native window before the shape needs the room, and shrink it only
@@ -160,6 +168,9 @@ export function FloatingPill() {
       ? store.transfers.find((item) => item.state === 'completed')?.direction === 'incoming'
       : transfer?.direction === 'incoming';
   const notched = style === 'notch';
+  // On a taskbar the pill grows upwards, so its bar is the bottom row.
+  const rising = style === 'taskbar' && shell.pill.anchor === 'bottom';
+  const verdict = mode === 'delivered' ? 'good' : mode === 'notice' ? 'bad' : undefined;
   const morph = reduceMotion
     ? { duration: 0 }
     : style === 'glass' && native
@@ -172,6 +183,7 @@ export function FloatingPill() {
       data-testid="floating-pill"
       data-style={style}
       data-open={open}
+      data-verdict={verdict}
       className="pill relative shrink-0 select-none"
       initial={false}
       animate={{ width: shape.width, height: shape.height }}
@@ -196,6 +208,7 @@ export function FloatingPill() {
         }}
         transition={morph}
       >
+        {verdict && <span key={verdict} aria-hidden="true" className="pill-verdict" data-rising={rising} />}
         <button
           type="button"
           aria-label="Toggle Courier pill"
@@ -222,13 +235,14 @@ export function FloatingPill() {
             press.current = null;
           }}
           className={cn(
-            'flex w-full items-center justify-between -outline-offset-[3px]',
-            notched && !open ? 'px-3.5' : 'px-4',
+            'absolute inset-x-0 flex items-center justify-between -outline-offset-[3px]',
+            rising ? 'bottom-0' : 'top-0',
+            notched && !open ? 'px-3.5' : style === 'taskbar' && !open ? 'px-3' : 'px-4',
           )}
           style={{ height: shape.bar, borderRadius: 'inherit' }}
         >
           <span className="flex min-w-0 items-center gap-2">
-            {(!open || !notched) && <CourierMark size={notched ? 26 : 30} />}
+            {(!open || !notched) && <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />}
             {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile)}</TextMorph>}
           </span>
           {!open && (
@@ -247,7 +261,7 @@ export function FloatingPill() {
               ) : (
                 <>
                   <OnlineDot online={online > 0} /> {online}
-                  {!notched && ' online'}
+                  {!notched && style !== 'taskbar' && ' online'}
                 </>
               )}
             </motion.span>
@@ -257,7 +271,7 @@ export function FloatingPill() {
         <div
           className="absolute"
           style={{
-            top: shape.bar,
+            ...(rising ? { bottom: shape.bar } : { top: shape.bar }),
             left: '50%',
             // Fixed to the open width, so text never reflows during the morph.
             width: open ? shape.width : pillShape('expanded', shell.pill, 0, false).width,
@@ -268,13 +282,13 @@ export function FloatingPill() {
             {mode !== 'idle' && (
               <motion.div
                 key={mode}
-                className="absolute inset-x-0 top-0"
+                className={cn('absolute inset-x-0', rising ? 'bottom-0' : 'top-0')}
                 initial={reduceMotion ? false : { opacity: 0, filter: 'blur(8px)', scale: 0.96 }}
                 animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }}
                 exit={{ opacity: 0, filter: 'blur(8px)', scale: 0.98, transition: { duration: 0.13 } }}
                 transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
               >
-                <View mode={mode} onHeight={setContentHeight} />
+                <View mode={mode} rising={rising} onHeight={setContentHeight} />
               </motion.div>
             )}
           </AnimatePresence>

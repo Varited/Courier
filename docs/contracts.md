@@ -12,6 +12,8 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | `get_platform` | — | `"macos" \| "windows" \| "linux"` | Member 1 |
 | `get_shell_info` | — | `ShellInfo` (below) | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
+| `open_main_window` | — | `void`. Shows and focuses the main window, for the first run | Member 1 |
+| `drag_pill` | — | `void`. Starts an OS drag of the pill window | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
 | `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |
 | `resize_pill` | `{ width: number; height: number }` in logical pixels | `void` — grows away from the screen edge it is near, and closes back to the same spot | Member 1 |
@@ -30,8 +32,9 @@ Agreed interfaces across all 4 team members. Update this file before changing an
   os: string;
   material: "liquid-glass" | "vibrancy" | "mica" | "none"; // behind the main window
   pill: {
-    style: "notch" | "glass" | "floating";
+    style: "notch" | "glass" | "taskbar" | "floating";
     notchWidth: number; notchHeight: number; // logical pixels, 0 without a notch
+    dockHeight: number; // taskbar thickness in logical pixels, 0 off a taskbar
     anchor: "top" | "bottom"; side: "left" | "center" | "right"; // where it grows from
   };
 }
@@ -39,6 +42,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 
 Events:
 - `shell:changed` → `ShellInfo`, when the pill moves or the screens change.
+- `main:hidden` → sent to the main window when closing it only hid it.
 - `courier:sync` → sent between the pill and main windows by `platform.ts` to share the session and theme.
 
 File drops: the UI always handles DOM `drop` events. On macOS and Windows the webview sends them (`dragDropEnabled: false`). On Linux WebKitGTK withholds the files, so the shell catches the drop (`dragDropEnabled: true`) and `bridgeNativeDrops()` replays it as DOM events.
