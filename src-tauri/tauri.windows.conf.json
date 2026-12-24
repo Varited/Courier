@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "pill",
+        "title": "Courier Pill",
+        "url": "index.html",
+        "width": 360,
+        "height": 88,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "resizable": false,
+        "shadow": false,
+        "skipTaskbar": true,
+        "focus": false,
+        "dragDropEnabled": true,
+        "noRedirectionBitmap": true
+      },
+      {
+        "label": "main",
+        "title": "Courier",
+        "url": "index.html",
+        "width": 1080,
+        "height": 720,
+        "minWidth": 860,
+        "minHeight": 600,
+        "visible": false,
+        "decorations": true,
+        "backgroundColor": "#07080C"
+      }
+    ]
+  },
+  "bundle": {
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

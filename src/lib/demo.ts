@@ -1,0 +1,84 @@
+import type { TransferRoute, TransferState } from './transfer/types';
+
+export interface ConnectionPerson {
+  id: string;
+  username: string;
+  online: boolean;
+}
+
+export interface InboxItem {
+  id: string;
+  from: string;
+  fileName: string;
+  fileSize: number;
+  route: TransferRoute;
+  waiting: boolean;
+}
+
+export interface TransferItem {
+  id: string;
+  peer: string;
+  fileName: string;
+  fileSize: number;
+  direction: 'outgoing' | 'incoming';
+  state: TransferState;
+  route: TransferRoute;
+  bytesTransferred: number;
+  path?: string;
+}
+
+export interface SelectedFile {
+  name: string;
+  size: number;
+  path?: string;
+}
+
+export const DEMO_CONNECTIONS: ConnectionPerson[] = [
+  { id: 'maya', username: 'maya.chen', online: true },
+  { id: 'jules', username: 'jules.okonkwo', online: true },
+  { id: 'noor', username: 'noor.alvi', online: false },
+  { id: 'rio', username: 'rio.santos', online: true },
+];
+
+export const DEMO_INBOX: InboxItem[] = [
+  {
+    id: 'in-1',
+    from: 'jules.okonkwo',
+    fileName: 'studio-stills.zip',
+    fileSize: 48_200_000,
+    route: 'direct',
+    waiting: false,
+  },
+  {
+    id: 'in-2',
+    from: 'maya.chen',
+    fileName: 'weekend-cut.mov',
+    fileSize: 182_400_000,
+    route: 'offline',
+    waiting: true,
+  },
+];
+
+export const DEMO_TRANSFERS: TransferItem[] = [
+  {
+    id: 'tx-1',
+    peer: 'rio.santos',
+    fileName: 'moodboard.pdf',
+    fileSize: 6_400_000,
+    direction: 'outgoing',
+    state: 'completed',
+    route: 'direct',
+    bytesTransferred: 6_400_000,
+    path: '/Users/demo/Downloads/moodboard.pdf',
+  },
+  {
+    id: 'tx-2',
+    peer: 'noor.alvi',
+    fileName: 'set-notes.txt',
+    fileSize: 18_240,
+    direction: 'incoming',
+    state: 'expired',
+    route: 'offline',
+    bytesTransferred: 0,
+  },
+];
