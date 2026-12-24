@@ -1,4 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use async_trait::async_trait;
 use axum::http::{header, HeaderMap};
@@ -36,10 +39,16 @@ impl std::fmt::Display for AuthError {
 
 impl std::error::Error for AuthError {}
 
+/// Session lifetime for issued JWTs and server-side sessions: 7 days.
+pub const SESSION_TTL_SECS: u64 = 7 * 24 * 60 * 60;
+
 /// Verifies bearer or WebSocket query tokens into authenticated user IDs.
 #[async_trait]
 pub trait SessionAuth: Send + Sync {
     async fn authenticate(&self, token: &str) -> Result<String, AuthError>;
+
+    /// Mints a signed session token for `user_id`.
+    fn issue_token(&self, user_id: &str) -> Result<String, AuthError>;
 }
 
 /// Server-side connection and block policy enforced before relaying transfers.
@@ -84,6 +93,13 @@ impl SessionAuth for JwtSessionAuth {
         }
         let claims = verify_hs256_jwt(token, &self.secret)?;
         Ok(claims.sub)
+    }
+
+    fn issue_token(&self, user_id: &str) -> Result<String, AuthError> {
+        if self.secret.is_empty() {
+            return Err(AuthError::InvalidToken);
+        }
+        sign_hs256_jwt(user_id, &self.secret, SESSION_TTL_SECS)
     }
 }
 
@@ -162,6 +178,66 @@ pub fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
     raw.strip_prefix("Bearer ").map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// SHA-256 hex digest of a session token, used as the session lookup key so
+/// raw JWTs are never stored at rest.
+pub fn hash_session_token(token: &str) -> String {
+    use sha2::Digest;
+    let mut hasher = Sha256::new();
+    hasher.update(token.as_bytes());
+    let digest = hasher.finalize();
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// JWT + server-side session store authenticator: the signature is verified
+/// first, then the token must map to a live (non-expired, non-revoked)
+/// session. Logging out or revoking a device deletes the session row, which
+/// immediately invalidates every token minted for it.
+pub struct SessionStoreAuth {
+    secret: String,
+    sessions: Arc<dyn crate::store::accounts::SessionStore>,
+}
+
+impl SessionStoreAuth {
+    pub fn new(
+        secret: impl Into<String>,
+        sessions: Arc<dyn crate::store::accounts::SessionStore>,
+    ) -> Self {
+        Self {
+            secret: secret.into(),
+            sessions,
+        }
+    }
+}
+
+#[async_trait]
+impl SessionAuth for SessionStoreAuth {
+    async fn authenticate(&self, token: &str) -> Result<String, AuthError> {
+        if self.secret.is_empty() {
+            return Err(AuthError::InvalidToken);
+        }
+        if token.trim().is_empty() {
+            return Err(AuthError::MissingToken);
+        }
+        let claims = verify_hs256_jwt(token, &self.secret)?;
+        let token_hash = hash_session_token(token);
+        match self.sessions.get_session(&token_hash).await {
+            Ok(Some(session))
+                if session.user_id == claims.sub && session.expires_at_ms > unix_now_ms() =>
+            {
+                Ok(session.user_id)
+            }
+            _ => Err(AuthError::InvalidToken),
+        }
+    }
+
+    fn issue_token(&self, user_id: &str) -> Result<String, AuthError> {
+        if self.secret.is_empty() {
+            return Err(AuthError::InvalidToken);
+        }
+        sign_hs256_jwt(user_id, &self.secret, SESSION_TTL_SECS)
+    }
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -173,7 +249,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-fn unix_now_secs() -> u64 {
+fn unix_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn unix_now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

@@ -1,3 +1,6 @@
+pub mod auth;
+pub mod connections;
+
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},
@@ -8,7 +11,7 @@ use serde_json::json;
 
 use crate::{auth::extract_bearer_token, ice::IceError, state::AppState};
 
-async fn authenticate_http(state: &AppState, headers: &HeaderMap) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
+pub(crate) async fn authenticate_http(state: &AppState, headers: &HeaderMap) -> Result<String, (StatusCode, Json<serde_json::Value>)> {
     let token = extract_bearer_token(headers).ok_or_else(|| {
         (
             StatusCode::UNAUTHORIZED,
