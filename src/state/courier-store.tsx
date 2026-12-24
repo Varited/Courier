@@ -200,7 +200,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [prefs, setPrefs] = useState(loadPreferences);
   const { theme, notifications: notificationsEnabled, sounds: soundsEnabled } = prefs;
-  setSoundEnabled(soundsEnabled);
+  useEffect(() => {
+    setSoundEnabled(soundsEnabled);
+  }, [soundsEnabled]);
   // Someone already signed in has no need of a welcome.
   const [wasSignedIn] = useState(hasSession);
   const isNew = !prefs.onboarded && !wasSignedIn;
