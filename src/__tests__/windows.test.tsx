@@ -15,6 +15,7 @@ vi.mock('../lib/sound', () => ({
 
 /** Everything the page asked of the shell, in order. */
 let asked: string[] = [];
+let launchesAtLogin: boolean | null = null;
 
 function open(label: 'pill' | 'main' | 'welcome', os = 'windows') {
   mockWindows(label, ...['pill', 'main', 'welcome'].filter((other) => other !== label));
@@ -22,6 +23,7 @@ function open(label: 'pill' | 'main' | 'welcome', os = 'windows') {
     (command) => {
       asked.push(command);
       if (command === 'get_platform') return os;
+      if (command === 'get_launch_at_login') return launchesAtLogin;
       if (command === 'pill_spot') return { x: 500, y: 30 };
       if (command === 'plugin:window|is_visible' || command === 'plugin:window|is_maximized') return false;
       if (command !== 'get_shell_info') return null;
@@ -40,6 +42,7 @@ function open(label: 'pill' | 'main' | 'welcome', os = 'windows') {
 beforeEach(() => {
   localStorage.clear();
   asked = [];
+  launchesAtLogin = null;
 });
 afterEach(async () => {
   cleanup();
@@ -100,5 +103,19 @@ describe('a window without a frame', () => {
     open('main', 'macos');
     await screen.findByRole('button', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Minimize' })).not.toBeInTheDocument();
+  });
+});
+
+describe('opening at login', () => {
+  // The first run turns this on by itself, so Settings has to own up to it.
+  it('says that Courier starts when you log in, and when it does not', async () => {
+    const user = userEvent.setup();
+    launchesAtLogin = true;
+    open('main');
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    expect(await screen.findByText('Courier starts when you log in')).toBeInTheDocument();
+    await user.click(screen.getByRole('switch', { name: 'Open at login' }));
+    expect(asked).toContain('set_launch_at_login');
+    expect(screen.queryByText('Courier starts when you log in')).not.toBeInTheDocument();
   });
 });
