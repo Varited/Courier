@@ -1,3 +1,4 @@
+import type { BinarySource } from './transfer/types';
 import type { TransferRoute, TransferState } from './transfer/types';
 
 export interface ConnectionPerson {
@@ -37,7 +38,9 @@ export interface SelectedFile {
   size: number;
   path?: string;
   /** Real browser `File` backing this selection — required for live sends. */
-  file?: File;
+  file?: BinarySource;
+  /** How many other files came in the same drop. Courier sends one at a time. */
+  skipped?: number;
 }
 
 export const DEMO_CONNECTIONS: ConnectionPerson[] = [
@@ -76,7 +79,6 @@ export const DEMO_TRANSFERS: TransferItem[] = [
     state: 'completed',
     route: 'direct',
     bytesTransferred: 6_400_000,
-    path: '/Users/demo/Downloads/moodboard.pdf',
   },
   {
     id: 'tx-2',

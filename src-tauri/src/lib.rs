@@ -1,8 +1,37 @@
-use serde::{Deserialize, Serialize};
+mod shell;
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod taskbar;
+
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+
+use serde::{Deserialize, Serialize};
+use shell::{Anchor, Material, PillShell, PillStyle, Rect, ShellInfo, Side};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_notification::NotificationExt as _;
+
+/// The widest the pill window gets, in logical pixels (see `geometry.ts`).
+const OPEN_WIDTH: f64 = 432.0;
+/// The collapsed pill window, in logical pixels, as in `tauri.conf.json`.
+const RESTING_SIZE: (f64, f64) = (212.0, 92.0);
+/// A pill window no taller than this is collapsed, in logical pixels.
+const COLLAPSED_HEIGHT: f64 = 100.0;
+/// The window the welcome plays in. It exists only while it plays.
+const WELCOME: &str = "welcome";
+/// The welcome where windows cannot be see-through, in logical pixels.
+const WELCOME_SIZE: (f64, f64) = (1080.0, 740.0);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppInfo {
@@ -10,20 +39,11 @@ pub struct AppInfo {
     pub version: String,
 }
 
+/// Top-left of the collapsed pill window, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PillPosition {
     pub x: f64,
     pub y: f64,
-}
-
-impl PillPosition {
-    /// Clamps pill coordinates to non-negative screen bounds.
-    pub fn clamped(self, max_x: f64, max_y: f64) -> Self {
-        Self {
-            x: self.x.clamp(0.0, max_x.max(0.0)),
-            y: self.y.clamp(0.0, max_y.max(0.0)),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -33,8 +53,81 @@ pub struct FileMeta {
     pub size: u64,
 }
 
+struct ShellState(Mutex<PillState>);
+
+/// Files the user has dropped on a Courier window. The webview may read these
+/// and nothing else on disk.
 #[derive(Default)]
-struct PillPositionState(Mutex<Option<PillPosition>>);
+struct DroppedFiles(Mutex<HashSet<PathBuf>>);
+
+struct PillState {
+    info: ShellInfo,
+    position: Option<PillPosition>,
+    /// Where the pill window should be. Kept here because GTK applies sizes
+    /// later than it is asked to, and reports the old one until then.
+    rect: Rect,
+    /// Where the user left the right edge of a docked pill.
+    #[cfg(target_os = "windows")]
+    dock_right: Option<f64>,
+    /// The user has hold of the pill, so its moves are theirs and not ours.
+    #[cfg(target_os = "windows")]
+    held: bool,
+    /// Out of the way of something full screen.
+    #[cfg(target_os = "windows")]
+    stepped_aside: bool,
+}
+
+impl Default for ShellState {
+    fn default() -> Self {
+        Self(Mutex::new(PillState {
+            info: ShellInfo {
+                os: std::env::consts::OS,
+                material: Material::None,
+                see_through: true,
+                pill: PillShell {
+                    style: PillStyle::Floating,
+                    notch_width: 0.0,
+                    notch_height: 0.0,
+                    dock_height: 0.0,
+                    anchor: Anchor::Bottom,
+                    side: Side::Center,
+                },
+            },
+            position: None,
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: RESTING_SIZE.0,
+                height: RESTING_SIZE.1,
+            },
+            #[cfg(target_os = "windows")]
+            dock_right: None,
+            #[cfg(target_os = "windows")]
+            held: false,
+            #[cfg(target_os = "windows")]
+            stepped_aside: false,
+        }))
+    }
+}
+
+fn text(err: impl std::fmt::Display) -> String {
+    err.to_string()
+}
+
+fn with_pill<T>(app: &AppHandle, read: impl FnOnce(&mut PillState) -> T) -> Result<T, String> {
+    let state = app.state::<ShellState>();
+    let mut pill = state.0.lock().map_err(text)?;
+    Ok(read(&mut pill))
+}
+
+fn window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    app.get_webview_window(label)
+        .ok_or_else(|| format!("{label} window is missing"))
+}
+
+// ---------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------
 
 #[tauri::command]
 fn get_app_info() -> AppInfo {
@@ -50,59 +143,279 @@ fn get_platform() -> String {
 }
 
 #[tauri::command]
+fn get_shell_info(app: AppHandle) -> Result<ShellInfo, String> {
+    with_pill(&app, |pill| pill.info.clone())
+}
+
+#[tauri::command]
 fn toggle_main_window(app: AppHandle) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window is missing".to_string())?;
-    let visible = main.is_visible().map_err(|err| err.to_string())?;
-    if visible {
-        main.hide().map_err(|err| err.to_string())?;
+    let main = window(&app, "main")?;
+    if main.is_visible().map_err(text)? && main.is_focused().map_err(text)? {
+        hide_main_window(&main)
     } else {
-        main.show().map_err(|err| err.to_string())?;
-        main.set_focus().map_err(|err| err.to_string())?;
+        show_main_window(&app)
     }
-    Ok(())
+}
+
+/// Opens the welcome: a see-through window over the whole desktop, so what it
+/// draws seems to happen on the desktop itself. The page shows it once painted.
+///
+/// Async, because on Windows a window cannot be made while a command holds the
+/// main thread.
+#[tauri::command]
+async fn open_welcome(app: AppHandle) -> Result<(), String> {
+    if let Some(open) = app.get_webview_window(WELCOME) {
+        return open.set_focus().map_err(text);
+    }
+    let pill = window(&app, "pill")?;
+    let (rect, see_through) = with_pill(&app, |state| (state.rect, state.info.see_through))?;
+    let scale = pill.scale_factor().map_err(text)?;
+    // The work area and not the screen: Windows takes its taskbar away from a
+    // window that covers everything, and the pill is on it.
+    let area = area_for(&pill, rect)?;
+    let place = if see_through {
+        area
+    } else {
+        shell::centered(area, WELCOME_SIZE.0 * scale, WELCOME_SIZE.1 * scale)
+    };
+    let builder = WebviewWindowBuilder::new(&app, WELCOME, WebviewUrl::App("index.html".into()))
+        .title("Courier")
+        .inner_size(place.width / scale, place.height / scale)
+        .position(place.x / scale, place.y / scale)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .visible(false)
+        .disable_drag_drop_handler();
+    let welcome = builder.build().map_err(text)?;
+    let handle = app.clone();
+    welcome.on_window_event(move |event| {
+        if let WindowEvent::Destroyed = event {
+            let _ = handle.emit("welcome:closed", ());
+        }
+    });
+    hide_main_window(&window(&app, "main")?)
+}
+
+/// Ends the welcome and opens the app proper.
+#[tauri::command]
+fn close_welcome(app: AppHandle) -> Result<(), String> {
+    if let Some(welcome) = app.get_webview_window(WELCOME) {
+        welcome.destroy().map_err(text)?;
+    }
+    reveal_main_window(&app)
+}
+
+/// The middle of the resting pill, in the welcome window's logical pixels.
+#[tauri::command]
+fn pill_spot(app: AppHandle) -> Result<PillPosition, String> {
+    let (pill, welcome) = (window(&app, "pill")?, window(&app, WELCOME)?);
+    let scale = welcome.scale_factor().map_err(text)?;
+    let origin = welcome.outer_position().map_err(text)?;
+    let (at, size) = (
+        pill.outer_position().map_err(text)?,
+        pill.outer_size().map_err(text)?,
+    );
+    let notch = with_pill(&app, |state| {
+        let shell = state.info.pill;
+        (shell.style == PillStyle::Notch).then_some(shell.notch_height * scale / 2.0)
+    })?;
+    // A notch pill hangs from the top of its window. The others sit in the middle.
+    let down = notch.unwrap_or(size.height as f64 / 2.0);
+    Ok(PillPosition {
+        x: (at.x as f64 + size.width as f64 / 2.0 - origin.x as f64) / scale,
+        y: (at.y as f64 + down - origin.y as f64) / scale,
+    })
+}
+
+/// Hands the pill to the OS to be dragged by the pointer.
+#[tauri::command]
+fn drag_pill(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    with_pill(&app, |state| state.held = true)?;
+    window(&app, "pill")?.start_dragging().map_err(text)
 }
 
 #[tauri::command]
 fn get_pill_position(app: AppHandle) -> Result<Option<PillPosition>, String> {
-    let state = app.state::<PillPositionState>();
-    let stored = state.0.lock().map_err(|err| err.to_string())?;
-    Ok(*stored)
+    with_pill(&app, |pill| pill.position)
 }
 
 #[tauri::command]
 fn set_pill_position(app: AppHandle, x: f64, y: f64) -> Result<PillPosition, String> {
-    let pill = app
-        .get_webview_window("pill")
-        .ok_or_else(|| "pill window is missing".to_string())?;
-    let position = clamp_to_monitor(&pill, PillPosition { x, y })?;
-    pill.set_position(PhysicalPosition::new(position.x, position.y))
-        .map_err(|err| err.to_string())?;
-    persist_pill_position(&app, position)?;
-    Ok(position)
+    let pill = window(&app, "pill")?;
+    let rect = with_pill(&app, |state| Rect { x, y, ..state.rect })?;
+    let placed = rect.clamped_to(area_for(&pill, rect)?);
+    with_pill(&app, |state| state.rect = placed)?;
+    pill.set_position(PhysicalPosition::new(placed.x, placed.y))
+        .map_err(text)?;
+    pill_settled(&app)?;
+    Ok(PillPosition {
+        x: placed.x,
+        y: placed.y,
+    })
 }
 
 #[tauri::command]
 fn resize_pill(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
-    let pill = app
-        .get_webview_window("pill")
-        .ok_or_else(|| "pill window is missing".to_string())?;
-    let old_position = pill.outer_position().map_err(|err| err.to_string())?;
-    let old_size = pill.outer_size().map_err(|err| err.to_string())?;
-    pill.set_size(tauri::LogicalSize::new(width.max(240.0), height.max(64.0)))
-        .map_err(|err| err.to_string())?;
-    let new_size = pill.outer_size().map_err(|err| err.to_string())?;
-    // Keep the pill's bottom-right corner planted so expanding grows upward.
-    let next = PillPosition {
-        x: old_position.x as f64 + old_size.width as f64 - new_size.width as f64,
-        y: old_position.y as f64 + old_size.height as f64 - new_size.height as f64,
-    };
-    let clamped = clamp_to_monitor(&pill, next)?;
-    pill.set_position(PhysicalPosition::new(clamped.x, clamped.y))
-        .map_err(|err| err.to_string())?;
-    persist_pill_position(&app, clamped)?;
+    let pill = window(&app, "pill")?;
+    let scale = pill.scale_factor().map_err(text)?;
+    let (shell, next) = with_pill(&app, |state| {
+        let shell = state.info.pill;
+        state.rect = shell::resized(
+            state.rect,
+            (width * scale).round(),
+            (height * scale).round(),
+            shell.anchor,
+            shell.side,
+        );
+        (shell, state.rect)
+    })?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = next;
+        match (shell.style, macos::find_notch()) {
+            (PillStyle::Notch, Some(notch)) => macos::hang_from_notch(&pill, notch, width, height)?,
+            _ => macos::resize_from(&pill, width, height, shell.anchor, shell.side)?,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = shell;
+        put_pill(&pill, next)?;
+    }
+
+    pill_settled(&app)
+}
+
+/// Moves and sizes the pill window.
+#[cfg(not(target_os = "macos"))]
+fn put_pill(pill: &WebviewWindow, rect: Rect) -> Result<(), String> {
+    let size = tauri::PhysicalSize::new(rect.width, rect.height);
+    // GTK never shrinks a fixed-size window below its content's natural size,
+    // so on Linux the pill is resizable and pinned by equal limits instead.
+    #[cfg(target_os = "linux")]
+    {
+        pill.set_min_size(Some(size)).map_err(text)?;
+        pill.set_max_size(Some(size)).map_err(text)?;
+    }
+    pill.set_size(size).map_err(text)?;
+    pill.set_position(PhysicalPosition::new(rect.x, rect.y))
+        .map_err(text)
+}
+
+#[tauri::command]
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+fn shape_pill_glass(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+    radius: f64,
+    duration_ms: f64,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let shell = with_pill(&app, |pill| pill.info.pill)?;
+        if shell.style == PillStyle::Glass {
+            macos::shape_pill_glass(
+                &window(&app, "pill")?,
+                width,
+                height,
+                radius,
+                duration_ms,
+                shell.anchor,
+                shell.side,
+            )?;
+        }
+    }
     Ok(())
+}
+
+/// Native materials follow the window's theme, not the page's.
+#[tauri::command]
+fn set_app_theme(app: AppHandle, theme: String) {
+    app.set_theme(match theme.as_str() {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    });
+}
+
+#[tauri::command]
+fn notify(app: AppHandle, title: String, body: String) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(text)
+}
+
+#[tauri::command]
+fn get_launch_at_login(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(text)
+}
+
+#[tauri::command]
+fn set_launch_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
+    let launcher = app.autolaunch();
+    if enabled {
+        launcher.enable().map_err(text)
+    } else {
+        launcher.disable().map_err(text)
+    }
+}
+
+/// Writes a received file to Downloads. The bytes are the raw request body, and
+/// the sender's name for the file is percent-encoded in `x-file-name`.
+#[tauri::command(async)]
+fn save_received_file(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected the file as a binary body".to_string());
+    };
+    let raw_name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let name = percent_encoding::percent_decode_str(raw_name).decode_utf8_lossy();
+    // Linux only knows this folder when the desktop has set up its user folders.
+    let folder = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+        .map_err(text)?;
+    fs::create_dir_all(&folder).map_err(text)?;
+    let path = write_new_file(&folder, &shell::safe_file_name(&name), data).map_err(text)?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Creates a file without ever replacing one that is already there.
+fn write_new_file(folder: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+    let mut attempt = 0;
+    loop {
+        let path = folder.join(shell::numbered_name(name, attempt));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                if let Err(err) = file.write_all(data) {
+                    let _ = fs::remove_file(&path);
+                    return Err(err);
+                }
+                return Ok(path);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && attempt < 999 => {
+                attempt += 1;
+            }
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 #[tauri::command]
@@ -117,8 +430,8 @@ fn open_file_location(path: String) -> Result<(), String> {
         std::process::Command::new("open")
             .args(["-R", &path])
             .spawn()
-            .map_err(|err| err.to_string())?;
-        return Ok(());
+            .map_err(text)?;
+        Ok(())
     }
 
     #[cfg(target_os = "windows")]
@@ -127,8 +440,8 @@ fn open_file_location(path: String) -> Result<(), String> {
         std::process::Command::new("explorer")
             .arg(format!("/select,{normalized}"))
             .spawn()
-            .map_err(|err| err.to_string())?;
-        return Ok(());
+            .map_err(text)?;
+        Ok(())
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
@@ -149,6 +462,9 @@ fn open_file_location(path: String) -> Result<(), String> {
 fn get_file_meta(path: String) -> Result<FileMeta, String> {
     let target = PathBuf::from(&path);
     let metadata = fs::metadata(&target).map_err(|err| err.to_string())?;
+    if !metadata.is_file() {
+        return Err("not a file".to_string());
+    }
     let name = target
         .file_name()
         .and_then(|value| value.to_str())
@@ -161,115 +477,581 @@ fn get_file_meta(path: String) -> Result<FileMeta, String> {
     })
 }
 
+/// Bytes `start..end` of a file the user dropped, as an `ArrayBuffer`.
+#[tauri::command(async)]
+fn read_dropped_file(
+    dropped: tauri::State<'_, DroppedFiles>,
+    path: PathBuf,
+    start: u64,
+    end: u64,
+) -> Result<tauri::ipc::Response, String> {
+    if !dropped.0.lock().map_err(text)?.contains(&path) {
+        return Err("that file was not dropped on Courier".to_string());
+    }
+    read_range(&path, start, end)
+        .map(tauri::ipc::Response::new)
+        .map_err(text)
+}
+
+fn read_range(path: &Path, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
+    let mut file = fs::File::open(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut data = Vec::new();
+    file.take(end.saturating_sub(start))
+        .read_to_end(&mut data)?;
+    Ok(data)
+}
+
+// ---------------------------------------------------------------------------
+// Pill placement
+// ---------------------------------------------------------------------------
+
+/// The usable area of the monitor under `rect`, or of the primary one when that
+/// monitor is gone.
+fn area_for(window: &WebviewWindow, rect: Rect) -> Result<Rect, String> {
+    let to_rect = |monitor: &tauri::Monitor| {
+        let area = monitor.work_area();
+        Rect {
+            x: area.position.x as f64,
+            y: area.position.y as f64,
+            width: area.size.width as f64,
+            height: area.size.height as f64,
+        }
+    };
+    let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+    let monitors = window.available_monitors().map_err(text)?;
+    if let Some(area) = monitors
+        .iter()
+        .map(to_rect)
+        .find(|area| area.contains(x, y))
+    {
+        return Ok(area);
+    }
+    let primary = window.primary_monitor().map_err(text)?;
+    primary
+        .as_ref()
+        .or(monitors.first())
+        .map(to_rect)
+        .ok_or_else(|| "no monitor is attached".to_string())
+}
+
 fn position_store_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())?;
-    fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let dir = app.path().app_config_dir().map_err(text)?;
+    fs::create_dir_all(&dir).map_err(text)?;
     Ok(dir.join("pill-position.json"))
 }
 
-fn persist_pill_position(app: &AppHandle, position: PillPosition) -> Result<(), String> {
-    {
-        let state = app.state::<PillPositionState>();
-        let mut stored = state.0.lock().map_err(|err| err.to_string())?;
-        *stored = Some(position);
+fn remember_position(app: &AppHandle, position: PillPosition) -> Result<(), String> {
+    let changed = with_pill(app, |pill| {
+        pill.position.replace(position) != Some(position)
+    })?;
+    if changed {
+        let payload = serde_json::to_vec_pretty(&position).map_err(text)?;
+        fs::write(position_store_path(app)?, payload).map_err(text)?;
     }
-    let path = position_store_path(app)?;
-    let payload = serde_json::to_vec_pretty(&position).map_err(|err| err.to_string())?;
-    fs::write(path, payload).map_err(|err| err.to_string())?;
     Ok(())
 }
 
 fn load_pill_position(app: &AppHandle) -> Option<PillPosition> {
-    let path = position_store_path(app).ok()?;
-    let raw = fs::read(path).ok()?;
+    let raw = fs::read(position_store_path(app).ok()?).ok()?;
     serde_json::from_slice(&raw).ok()
 }
 
-fn clamp_to_monitor(window: &WebviewWindow, position: PillPosition) -> Result<PillPosition, String> {
-    let monitor = window
-        .current_monitor()
-        .map_err(|err| err.to_string())?
-        .or(window.primary_monitor().map_err(|err| err.to_string())?);
-    let Some(monitor) = monitor else {
-        return Ok(position.clamped(10_000.0, 10_000.0));
-    };
-    let size = monitor.size();
-    let window_size = window.outer_size().map_err(|err| err.to_string())?;
-    let max_x = (size.width as f64 - window_size.width as f64).max(0.0);
-    let max_y = (size.height as f64 - window_size.height as f64).max(0.0);
-    Ok(position.clamped(max_x, max_y))
-}
-
-fn default_pill_position(window: &WebviewWindow) -> Result<PillPosition, String> {
+fn default_pill_position(
+    window: &WebviewWindow,
+    size: Rect,
+    style: PillStyle,
+) -> Result<PillPosition, String> {
     let monitor = window
         .primary_monitor()
-        .map_err(|err| err.to_string())?
+        .map_err(text)?
         .ok_or_else(|| "no primary monitor".to_string())?;
-    let size = monitor.size();
-    let window_size = window.outer_size().unwrap_or(tauri::PhysicalSize::new(360, 88));
-    let margin = 28.0 * monitor.scale_factor();
-    Ok(PillPosition {
-        x: (size.width as f64 - window_size.width as f64 - margin).max(0.0),
-        y: (size.height as f64 - window_size.height as f64 - margin * 3.0).max(0.0),
+    let area = monitor.work_area();
+    let (x, y) = (area.position.x as f64, area.position.y as f64);
+    let spare_x = area.size.width as f64 - size.width;
+    let spare_y = area.size.height as f64 - size.height;
+    Ok(match style {
+        // Where a Dynamic Island would be, just under the menu bar.
+        PillStyle::Glass | PillStyle::Notch => PillPosition {
+            x: x + spare_x / 2.0,
+            y,
+        },
+        // Linux panels differ too much to sit on one. The top middle is free on
+        // nearly every desktop, right under the clock on GNOME.
+        PillStyle::Floating if cfg!(target_os = "linux") => PillPosition {
+            x: x + spare_x / 2.0,
+            y,
+        },
+        PillStyle::Floating | PillStyle::Taskbar => PillPosition {
+            x: x + spare_x,
+            y: y + spare_y,
+        },
     })
 }
 
-fn prepare_pill_window(app: &AppHandle) -> Result<(), String> {
-    let pill = app
-        .get_webview_window("pill")
-        .ok_or_else(|| "pill window is missing".to_string())?;
+/// Looks again at where a resting pill is: remembers it, and tells the page if
+/// it should now open in another direction.
+fn pill_settled(app: &AppHandle) -> Result<(), String> {
+    let pill = window(app, "pill")?;
+    let scale = pill.scale_factor().map_err(text)?;
+    let (style, rect) = with_pill(app, |state| (state.info.pill.style, state.rect))?;
+    // Only a collapsed pill has a resting place worth remembering.
+    if style == PillStyle::Notch || rect.height > (COLLAPSED_HEIGHT * scale).ceil() {
+        return Ok(());
+    }
+    let docked = style == PillStyle::Taskbar;
+    if !docked {
+        remember_position(
+            app,
+            PillPosition {
+                x: rect.x,
+                y: rect.y,
+            },
+        )?;
+    }
+    let (anchor, side) = shell::anchors_for(rect, area_for(&pill, rect)?, OPEN_WIDTH * scale);
+    let changed = with_pill(app, |state| {
+        let before = state.info.clone();
+        // A docked pill always opens away from its taskbar.
+        if !docked {
+            state.info.pill.anchor = anchor;
+        }
+        state.info.pill.side = side;
+        (state.info != before).then(|| state.info.clone())
+    })?;
+    if let Some(info) = changed {
+        app.emit("shell:changed", info).map_err(text)?;
+    }
+    Ok(())
+}
 
-    let _ = pill.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+/// Decides how the pill sits on this machine and puts it there. Runs at start
+/// and, on a Mac, whenever the attached screens change.
+fn place_pill(app: &AppHandle) -> Result<(), String> {
+    let pill = window(app, "pill")?;
 
-    let restored = load_pill_position(app)
-        .or_else(|| default_pill_position(&pill).ok())
-        .unwrap_or(PillPosition { x: 48.0, y: 48.0 });
-    let clamped = clamp_to_monitor(&pill, restored)?;
-    pill.set_position(PhysicalPosition::new(clamped.x, clamped.y))
-        .map_err(|err| err.to_string())?;
-    persist_pill_position(app, clamped)?;
+    #[cfg(target_os = "windows")]
+    if let Some(dock) = taskbar::find() {
+        return dock_pill(app, &pill, dock);
+    }
 
-    let handle = app.clone();
-    pill.on_window_event(move |event| {
-        if let tauri::WindowEvent::Moved(position) = event {
-            let next = PillPosition {
-                x: position.x as f64,
-                y: position.y as f64,
+    #[cfg(target_os = "macos")]
+    let (style, notch_width, notch_height) = {
+        macos::raise_above_menu_bar(&pill)?;
+        match macos::find_notch() {
+            Some(notch) => {
+                macos::remove_pill_glass();
+                macos::hang_from_notch(&pill, notch, RESTING_SIZE.0, RESTING_SIZE.1)?;
+                (PillStyle::Notch, notch.width, notch.height)
+            }
+            None => (PillStyle::Glass, 0.0, 0.0),
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let (style, notch_width, notch_height) = (PillStyle::Floating, 0.0, 0.0);
+
+    let info = with_pill(app, |state| {
+        state.info.pill = PillShell {
+            style,
+            notch_width,
+            notch_height,
+            dock_height: 0.0,
+            anchor: if style == PillStyle::Floating {
+                Anchor::Bottom
+            } else {
+                Anchor::Top
+            },
+            side: Side::Center,
+        };
+        state.info.clone()
+    })?;
+
+    if style != PillStyle::Notch {
+        let scale = pill.scale_factor().map_err(text)?;
+        let size = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: (RESTING_SIZE.0 * scale).round(),
+            height: (RESTING_SIZE.1 * scale).round(),
+        };
+        let wanted = match load_pill_position(app) {
+            Some(position) => position,
+            None => default_pill_position(&pill, size, style)?,
+        };
+        let rect = Rect {
+            x: wanted.x,
+            y: wanted.y,
+            ..size
+        };
+        let placed = rect.clamped_to(area_for(&pill, rect)?);
+        with_pill(app, |state| state.rect = placed)?;
+        #[cfg(target_os = "macos")]
+        pill.set_position(PhysicalPosition::new(placed.x, placed.y))
+            .map_err(text)?;
+        #[cfg(not(target_os = "macos"))]
+        put_pill(&pill, placed)?;
+    }
+    app.emit("shell:changed", info).map_err(text)?;
+    pill_settled(app)
+}
+
+/// Lines the resting pill up with the taskbar. An open one is left alone: it is
+/// anchored there already and comes back to the same spot.
+#[cfg(target_os = "windows")]
+fn dock_pill(app: &AppHandle, pill: &WebviewWindow, dock: shell::Dock) -> Result<(), String> {
+    let scale = pill.scale_factor().map_err(text)?;
+    let (info, moved) = with_pill(app, |state| {
+        let before = (state.info.clone(), state.rect);
+        let arriving = state.info.pill.style != PillStyle::Taskbar;
+        state.info.pill = PillShell {
+            style: PillStyle::Taskbar,
+            notch_width: 0.0,
+            notch_height: 0.0,
+            dock_height: dock.bar.height / scale,
+            anchor: dock.anchor,
+            side: state.info.pill.side,
+        };
+        if arriving || state.rect.height <= (COLLAPSED_HEIGHT * scale).ceil() {
+            let height = if arriving {
+                dock.bar.height
+            } else {
+                state.rect.height
             };
-            let _ = persist_pill_position(&handle, next);
+            state.rect = dock.place(state.rect.width, height, state.dock_right);
+        }
+        (
+            (state.info != before.0).then(|| state.info.clone()),
+            (state.rect != before.1).then_some(state.rect),
+        )
+    })?;
+    if let Some(rect) = moved {
+        put_pill(pill, rect)?;
+    }
+    if let Some(info) = info {
+        app.emit("shell:changed", info).map_err(text)?;
+    }
+    pill_settled(app)
+}
+
+#[cfg(target_os = "windows")]
+fn dock_store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(text)?
+        .join("pill-dock.json"))
+}
+
+/// Keeps the pill on the taskbar as it moves, resizes, gains tray icons, goes
+/// away or comes back with Explorer.
+///
+/// Windows announces none of that to other programs, so this looks. It is a few
+/// cheap calls, and it only touches the pill when something is different.
+#[cfg(target_os = "windows")]
+fn tend_pill(app: &AppHandle) -> Result<(), String> {
+    let pill = window(app, "pill")?;
+
+    let covered = taskbar::covered_by_full_screen();
+    let aside = with_pill(app, |state| state.stepped_aside)?;
+    if covered && !aside && pill.is_visible().map_err(text)? {
+        with_pill(app, |state| state.stepped_aside = true)?;
+        return pill.hide().map_err(text);
+    }
+    if !covered && aside {
+        with_pill(app, |state| state.stepped_aside = false)?;
+        pill.show().map_err(text)?;
+    }
+    if covered {
+        return Ok(());
+    }
+
+    let (style, held) = with_pill(app, |state| (state.info.pill.style, state.held))?;
+    if held {
+        if taskbar::dragging() {
+            return Ok(());
+        }
+        // Let go. A docked pill keeps its new place along the bar and drops back
+        // onto it, however far it was pulled away.
+        let position = pill.outer_position().map_err(text)?;
+        let right = with_pill(app, |state| {
+            state.held = false;
+            state.rect.x = position.x as f64;
+            state.rect.y = position.y as f64;
+            if style == PillStyle::Taskbar {
+                state.dock_right = Some(state.rect.x + state.rect.width);
+            }
+            state.dock_right
+        })?;
+        if let (PillStyle::Taskbar, Some(right)) = (style, right) {
+            let payload = serde_json::to_vec(&right).map_err(text)?;
+            fs::write(dock_store_path(app)?, payload).map_err(text)?;
+            // An open pill drops back too, with the edge it hangs from in place.
+            if let Some(dock) = taskbar::find() {
+                let rect = with_pill(app, |state| {
+                    state.rect = dock.place(state.rect.width, state.rect.height, Some(right));
+                    state.rect
+                })?;
+                put_pill(&pill, rect)?;
+            }
+        }
+    }
+
+    match taskbar::find() {
+        Some(dock) => {
+            dock_pill(app, &pill, dock)?;
+            taskbar::raise_above(pill.hwnd().map_err(text)?.0);
+        }
+        None if style == PillStyle::Taskbar => place_pill(app)?,
+        None => {}
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Start-up
+// ---------------------------------------------------------------------------
+
+/// Opens the app, or the welcome if that is still playing.
+fn show_main_window(app: &AppHandle) -> Result<(), String> {
+    match app.get_webview_window(WELCOME) {
+        Some(welcome) => welcome.set_focus().map_err(text),
+        None => reveal_main_window(app),
+    }
+}
+
+fn hide_main_window(main: &WebviewWindow) -> Result<(), String> {
+    main.hide().map_err(text)
+}
+
+fn reveal_main_window(app: &AppHandle) -> Result<(), String> {
+    let main = window(app, "main")?;
+    if !main.is_visible().map_err(text)? {
+        // Before showing it, so the page starts its entrance from the first frame.
+        main.emit_to("main", "main:shown", ()).map_err(text)?;
+    }
+    main.show().map_err(text)?;
+    main.unminimize().map_err(text)?;
+    main.set_focus().map_err(text)
+}
+
+#[cfg(target_os = "linux")]
+fn windows_can_be_see_through() -> bool {
+    gtk::gdk::Screen::default().is_some_and(|screen| screen.is_composited())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn windows_can_be_see_through() -> bool {
+    true
+}
+
+/// Asks the OS for a window material and reports what it gave us. The page
+/// paints its own opaque background when the answer is `None`.
+fn apply_window_material(main: &WebviewWindow) -> Material {
+    #[cfg(target_os = "macos")]
+    {
+        match macos::fill_with_glass(main) {
+            Ok(()) => macos::material(),
+            Err(_) => Material::None,
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // Fails on Windows 10, which has no Mica.
+        match window_vibrancy::apply_mica(main, None) {
+            Ok(()) => Material::Mica,
+            Err(_) => Material::None,
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = main;
+        Material::None
+    }
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let open = MenuItem::with_id(app, "open", "Open Courier", true, None::<&str>)?;
+    let pill = MenuItem::with_id(app, "pill", "Show or Hide the Pill", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Courier", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[&open, &pill, &PredefinedMenuItem::separator(app)?, &quit],
+    )?;
+    let mut tray = TrayIconBuilder::with_id("courier")
+        .tooltip("Courier")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => {
+                let _ = show_main_window(app);
+            }
+            "pill" => {
+                if let Some(pill) = app.get_webview_window("pill") {
+                    let _ = if pill.is_visible().unwrap_or(false) {
+                        pill.hide()
+                    } else {
+                        pill.show()
+                    };
+                }
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+/// On the very first run of a release build, turns on launch at login. Settings
+/// can turn that off again. The pill asks for the welcome itself, because only the
+/// pages know who has seen it.
+fn welcome_once(app: &AppHandle) -> Result<(), String> {
+    let marker = app.path().app_config_dir().map_err(text)?.join("welcomed");
+    if marker.exists() {
+        return Ok(());
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = app.autolaunch().enable();
+    }
+    fs::write(marker, b"").map_err(text)
+}
+
+fn set_up(app: &AppHandle) -> Result<(), String> {
+    let main = window(app, "main")?;
+    let material = apply_window_material(&main);
+    let see_through = windows_can_be_see_through();
+    with_pill(app, |pill| {
+        pill.info.material = material;
+        pill.info.see_through = see_through;
+    })?;
+
+    // Courier lives in the pill, so closing the window only puts it away.
+    let hidden = main.clone();
+    main.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = hide_main_window(&hidden);
         }
     });
 
-    Ok(())
+    #[cfg(target_os = "windows")]
+    {
+        let saved = dock_store_path(app)
+            .ok()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|raw| serde_json::from_slice(&raw).ok());
+        with_pill(app, |state| state.dock_right = saved)?;
+    }
+    place_pill(app)?;
+    let handle = app.clone();
+    window(app, "pill")?.on_window_event(move |event| {
+        if let WindowEvent::Moved(position) = event {
+            // On the taskbar only `tend_pill` says where the pill is.
+            let docked = with_pill(&handle, |state| state.info.pill.style == PillStyle::Taskbar);
+            if docked.unwrap_or(false) {
+                return;
+            }
+            let _ = with_pill(&handle, |state| {
+                state.rect.x = position.x as f64;
+                state.rect.y = position.y as f64;
+            });
+            let _ = pill_settled(&handle);
+        }
+    });
+
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        macos::on_screens_changed(move || {
+            let _ = place_pill(&handle);
+        });
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let handle = app.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let app = handle.clone();
+            let sent = handle.run_on_main_thread(move || {
+                let _ = tend_pill(&app);
+            });
+            if sent.is_err() {
+                return;
+            }
+        });
+    }
+
+    // Some Linux desktops have no tray. The pill still works without it.
+    if let Err(err) = build_tray(app) {
+        eprintln!("[courier] no system tray: {err}");
+    }
+    welcome_once(app)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A Wayland window may neither place itself nor stay on top, and the pill
+    // needs both. XWayland, where there is one, still allows them.
+    #[cfg(target_os = "linux")]
+    {
+        let set = |name| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+        if set("WAYLAND_DISPLAY") && set("DISPLAY") && !set("GDK_BACKEND") {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+    }
     tauri::Builder::default()
-        .manage(PillPositionState::default())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .manage(ShellState::default())
+        .manage(DroppedFiles::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                if let Ok(mut dropped) = window.state::<DroppedFiles>().0.lock() {
+                    dropped.extend(paths.iter().cloned());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_platform,
+            get_shell_info,
             toggle_main_window,
+            open_welcome,
+            close_welcome,
+            pill_spot,
+            drag_pill,
             get_pill_position,
             set_pill_position,
             resize_pill,
+            shape_pill_glass,
+            set_app_theme,
+            notify,
+            get_launch_at_login,
+            set_launch_at_login,
+            save_received_file,
             open_file_location,
-            get_file_meta
+            get_file_meta,
+            read_dropped_file
         ])
         .setup(|app| {
-            prepare_pill_window(app.handle())?;
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.set_background_color(Some(tauri::window::Color(7, 8, 12, 255)));
-            }
-            let _ = app.emit("courier:ready", ());
+            set_up(app.handle())?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Courier Tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building the Courier app")
+        .run(|_app, _event| {
+            // Clicking the Dock icon brings the window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                let _ = show_main_window(_app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -290,9 +1072,15 @@ mod tests {
     }
 
     #[test]
-    fn pill_position_clamps_to_screen_bounds() {
-        let pos = PillPosition { x: -40.0, y: 2000.0 }.clamped(1920.0, 1080.0);
-        assert_eq!(pos, PillPosition { x: 0.0, y: 1080.0 });
+    fn received_files_never_replace_existing_ones() {
+        let folder = std::env::temp_dir().join(format!("courier-save-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let first = write_new_file(&folder, "note.txt", b"one").unwrap();
+        let second = write_new_file(&folder, "note.txt", b"two").unwrap();
+        assert_eq!(second.file_name().unwrap(), "note (1).txt");
+        assert_eq!(fs::read(first).unwrap(), b"one");
+        assert_eq!(fs::read(second).unwrap(), b"two");
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -302,6 +1090,9 @@ mod tests {
         let meta = get_file_meta(path.to_string_lossy().to_string()).unwrap();
         assert_eq!(meta.name, "courier-file-meta-test.txt");
         assert_eq!(meta.size, 7);
+        assert_eq!(read_range(&path, 2, 5).unwrap(), b"uri");
+        assert_eq!(read_range(&path, 5, 99).unwrap(), b"er");
+        assert!(get_file_meta(std::env::temp_dir().to_string_lossy().to_string()).is_err());
         let _ = fs::remove_file(path);
     }
 }

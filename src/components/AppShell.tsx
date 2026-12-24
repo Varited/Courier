@@ -1,137 +1,200 @@
-import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
-import {
-  ArrowLeftRight,
-  Home,
-  Inbox,
-  Settings,
-  Users,
-} from 'lucide-react';
-import {
-  detectBrowserPlatform,
-  getHostPlatform,
-  startWindowDrag,
-  type HostPlatform,
-} from '../lib/platform';
+import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react';
+import { useEffect } from 'react';
+import { ArrowLeftRight, Inbox, Navigation, Settings, Users } from 'lucide-react';
+import { cn } from '../lib/cn';
+import { listenMainShown, startWindowDrag, windowAction } from '../lib/platform';
+import { useShell } from '../lib/useShell';
 import { useCourierStore, type Screen } from '../state/courier-store';
 import { AuthOverlay } from './AuthOverlay';
 import { CourierMark } from './CourierMark';
-import { AuroraBackdrop } from './motion';
-import {
-  ConnectionsScreen,
-  HomeScreen,
-  InboxScreen,
-  SettingsScreen,
-  TransfersScreen,
-} from './screens';
+import { ConnectionsScreen } from './screens/Connections';
+import { InboxScreen, TransfersScreen } from './screens/Files';
+import { HomeScreen } from './screens/Home';
+import { SettingsScreen } from './screens/Settings';
+import { Button, VerdictMark } from './ui';
+import { WindowControls } from './WindowControls';
 
-const NAV: { screen: Screen; icon: typeof Home }[] = [
-  { screen: 'Home', icon: Home },
+const NAV: { screen: Screen; icon: typeof Inbox }[] = [
+  { screen: 'Home', icon: Navigation },
   { screen: 'Connections', icon: Users },
   { screen: 'Inbox', icon: Inbox },
   { screen: 'Transfers', icon: ArrowLeftRight },
   { screen: 'Settings', icon: Settings },
 ];
 
-export function AppShell({
-  compact = false,
-  nativeTitlebar = false,
-}: {
-  compact?: boolean;
-  nativeTitlebar?: boolean;
-}) {
-  const store = useCourierStore();
-  const [platform, setPlatform] = useState<HostPlatform>(() => detectBrowserPlatform());
+const SCREENS: Record<Screen, () => React.JSX.Element> = {
+  Home: HomeScreen,
+  Connections: ConnectionsScreen,
+  Inbox: InboxScreen,
+  Transfers: TransfersScreen,
+  Settings: SettingsScreen,
+};
 
+/** The window has no frame to appear with, so the page makes the entrance. */
+function useEntrance(active: boolean) {
+  const reduceMotion = useReducedMotion();
   useEffect(() => {
-    void getHostPlatform().then(setPlatform);
-  }, []);
+    const root = document.getElementById('root');
+    if (!active || reduceMotion || !root) return undefined;
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    void listenMainShown(() => {
+      // Set by hand first: an animation only takes hold on the next frame.
+      root.style.opacity = '0';
+      void animate(
+        root,
+        { opacity: [0, 1], scale: [0.9, 1], y: [26, 0] },
+        { type: 'spring', stiffness: 300, damping: 23, opacity: { duration: 0.16 } },
+      ).then(() => root.removeAttribute('style'));
+    }).then((stop) => {
+      if (alive) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [active, reduceMotion]);
+}
+
+/**
+ * One solid sheet resting on the window material. The frame around it stays
+ * see-through so native glass or Mica shows wherever the OS provides it.
+ */
+export function AppShell() {
+  const store = useCourierStore();
+  const shell = useShell();
+  const waiting: Partial<Record<Screen, number>> = {
+    Inbox: store.inbox.length,
+    Connections: store.pendingRequests.filter((request) => request.direction === 'incoming').length,
+  };
+  const Current = SCREENS[store.screen];
+  const inWindow = shell.window === 'main';
+  const trafficLights = inWindow && shell.os === 'macos';
+  useEntrance(inWindow);
 
   return (
-    <div className={`relative overflow-hidden ${compact ? 'h-full rounded-[28px]' : 'min-h-screen'} bg-[var(--bg)] text-[var(--text)]`}>
-      <AuroraBackdrop />
-      <div className={`relative flex h-full flex-col ${compact ? 'min-h-0' : 'min-h-screen'}`}>
-        <header
-          className="flex items-center justify-between px-6 pb-3 pt-5"
-          onMouseDown={(event) => {
-            if ((event.target as HTMLElement).closest('button')) return;
-            void startWindowDrag();
-          }}
-        >
-          <div className={`flex items-center gap-3 ${nativeTitlebar && platform === 'macos' ? 'pl-14' : ''}`}>
-            <CourierMark />
-            <div>
-              <p className="text-xl font-semibold leading-none">Courier</p>
-              <p className="text-[11px] text-[var(--text-muted)]">File transfer for people you know</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {store.authUser ? (
-              <>
-                <span className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)]">
-                  @{store.authUser.username}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void store.signOut()}
-                  className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)] transition hover:text-[var(--text)]"
-                >
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                <span className="rounded-full border border-[var(--line)] px-3 py-1 text-[11px] text-[var(--text-muted)]">
-                  Preview data
-                </span>
-                <button
-                  type="button"
-                  onClick={() => store.setShowAuth(true)}
-                  className="rounded-full bg-[var(--brass)] px-3 py-1 text-[11px] font-semibold text-[#1b140c] transition hover:opacity-90"
-                >
-                  Sign in
-                </button>
-              </>
-            )}
-          </div>
-        </header>
-
-        <div className="flex min-h-0 flex-1">
-          <nav className="flex w-52 flex-col gap-1 px-4 py-3">
-            {NAV.map(({ screen, icon: Icon }) => {
-              const active = store.screen === screen;
-              return (
-                <button
-                  key={screen}
-                  type="button"
-                  onClick={() => store.setScreen(screen)}
-                  className={`relative flex items-center gap-2 rounded-2xl px-3 py-2 text-sm ${
-                    active ? 'text-[var(--text)]' : 'text-[var(--text-muted)] hover:text-[var(--text)]'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="nav-pill"
-                      className="absolute inset-0 rounded-2xl bg-white/8"
-                      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                    />
-                  )}
-                  <Icon size={16} className="relative" />
-                  <span className="relative">{screen}</span>
-                </button>
-              );
-            })}
-          </nav>
-          <main className={`min-w-0 flex-1 overflow-auto px-4 pr-6 ${compact ? 'pb-28' : 'pb-6'}`}>
-            {store.screen === 'Home' && <HomeScreen />}
-            {store.screen === 'Connections' && <ConnectionsScreen />}
-            {store.screen === 'Inbox' && <InboxScreen />}
-            {store.screen === 'Transfers' && <TransfersScreen />}
-            {store.screen === 'Settings' && <SettingsScreen />}
-          </main>
+    <div className="flex h-dvh flex-col">
+      <header
+        className={cn('flex h-13 shrink-0 items-center justify-between gap-3 px-4', trafficLights && 'pl-21')}
+        onMouseDown={(event) => {
+          // The window has no title bar, so this stands in for one.
+          if (!inWindow || event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+          // A drag would swallow the second click of a double-click.
+          if (event.detail === 2) void windowAction('maximize');
+          else void startWindowDrag();
+        }}
+      >
+        <div className="flex items-center gap-2.5">
+          <CourierMark size={34} />
+          <span className="hidden text-[15px] font-bold tracking-tight [font-stretch:112%] sm:block">Courier</span>
         </div>
+        <div className="flex items-center gap-2">
+          {store.authUser ? (
+            <>
+              <span className="text-[13px] font-medium text-ink-2">@{store.authUser.username}</span>
+              <Button small kind="quiet" onClick={() => void store.signOut()}>
+                Sign out
+              </Button>
+            </>
+          ) : (
+            <>
+              <span className="hidden text-[13px] text-ink-2 md:block">Preview data</span>
+              <Button small kind="primary" onClick={() => store.setShowAuth(true)}>
+                Sign in
+              </Button>
+            </>
+          )}
+          {inWindow && !trafficLights && <WindowControls />}
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
+        <nav
+          aria-label="Main"
+          className="flex shrink-0 justify-between gap-0.5 px-2 py-1.5 md:w-46 md:flex-col md:justify-start md:px-3 md:py-1"
+        >
+          {NAV.map(({ screen, icon: Icon }) => {
+            const active = store.screen === screen;
+            const count = waiting[screen] ?? 0;
+            return (
+              <button
+                key={screen}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                aria-description={count > 0 ? `${count} waiting` : undefined}
+                onClick={() => store.setScreen(screen)}
+                className={cn(
+                  'group relative flex flex-1 flex-col items-center gap-0.5 rounded-[10px] px-1 py-1.5 text-[11px] font-medium md:h-9 md:flex-none md:flex-row md:gap-2.5 md:px-2.5 md:py-0 md:text-sm',
+                  active ? 'text-ink' : 'text-ink-2 hover:text-ink',
+                )}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="nav-here"
+                    className="absolute inset-0 rounded-[10px] bg-raised shadow-[var(--shadow-1)]"
+                    transition={{ type: 'spring', stiffness: 480, damping: 36 }}
+                  />
+                )}
+                <Icon size={17} strokeWidth={2.1} aria-hidden="true" className="relative" />
+                <span className="relative">{screen}</span>
+                {count > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="num absolute right-2 top-0.5 min-w-4.5 rounded-full bg-red px-1 text-center text-[11px] font-bold leading-4.5 text-sheet md:static md:relative md:ml-auto"
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-sheet shadow-[var(--shadow-1)] md:mb-2.5 md:mr-2.5 md:rounded-[16px]">
+          <motion.div
+            key={store.screen}
+            className="h-full overflow-y-auto"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.2 }}
+          >
+            <Current />
+          </motion.div>
+          <AnimatePresence>
+            {store.verdict && (
+              <span key={store.verdict.id} aria-hidden="true" className="verdict-wash" data-tone={store.verdict.tone} />
+            )}
+          </AnimatePresence>
+          {/* In a browser the pill is right there and says it already. */}
+          {shell.window === 'main' && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-5 flex justify-center px-4" role="status">
+              <AnimatePresence mode="popLayout">
+                {store.verdict && (
+                  <motion.div
+                    key={store.verdict.id}
+                    className="flex max-w-full items-center gap-3 rounded-[16px] bg-raised py-2.5 pl-3 pr-5 shadow-[var(--shadow-2)]"
+                    initial={{ y: 60, opacity: 0, scale: 0.9 }}
+                    animate={{ y: 0, opacity: 1, scale: 1 }}
+                    exit={{ y: 24, opacity: 0, transition: { duration: 0.18 } }}
+                    transition={{ type: 'spring', stiffness: 420, damping: 24 }}
+                  >
+                    <VerdictMark tone={store.verdict.tone} size={34} />
+                    <span className="min-w-0">
+                      <span className={cn('block font-semibold', store.verdict.tone === 'good' ? 'text-ok' : 'text-red')}>
+                        {store.verdict.title}
+                      </span>
+                      <span className="block truncate text-[13px] text-ink-2">{store.verdict.detail}</span>
+                    </span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+        </main>
       </div>
-      {store.showAuth && <AuthOverlay />}
+
+      <AnimatePresence>{store.showAuth && <AuthOverlay />}</AnimatePresence>
     </div>
   );
 }

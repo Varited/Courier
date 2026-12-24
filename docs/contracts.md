@@ -10,16 +10,46 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 |---|---|---|---|
 | `get_app_info` | — | `{ name: string; version: string }` | Member 1 |
 | `get_platform` | — | `"macos" \| "windows" \| "linux"` | Member 1 |
+| `get_shell_info` | — | `ShellInfo` (below) | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
+| `open_welcome` | — | `void`. Opens the first run's see-through `welcome` window over the pill's screen, or focuses it | Member 1 |
+| `close_welcome` | — | `void`. Ends the first run and shows the main window | Member 1 |
+| `pill_spot` | — | `{ x: number; y: number }`: middle of the resting pill, in the `welcome` window's logical pixels | Member 1 |
+| `drag_pill` | — | `void`. Starts an OS drag of the pill window | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
 | `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |
-| `resize_pill` | `{ width: number; height: number }` | `void` | Member 1 |
+| `resize_pill` | `{ width: number; height: number }` in logical pixels | `void` — grows away from the screen edge it is near, and closes back to the same spot | Member 1 |
+| `shape_pill_glass` | `{ width: number; height: number; radius: number; durationMs: number }` | `void` — morphs the native glass behind the pill (Mac only, otherwise does nothing) | Member 1 |
+| `set_app_theme` | `{ theme: "light" \| "dark" \| "system" }` | `void` | Member 1 |
+| `notify` | `{ title: string; body: string }` | `void` | Member 1 |
+| `get_launch_at_login` / `set_launch_at_login` | — / `{ enabled: boolean }` | `boolean` / `void` | Member 1 |
+| `save_received_file` | raw bytes, with the name percent-encoded in the `x-file-name` header | `string` — path in Downloads; never replaces an existing file | Member 1 |
 | `open_file_location` | `{ path: string }` | `void` | Member 1 |
-| `get_file_meta` | `{ path: string }` | `{ path: string; name: string; size: number }` | Member 1 |
+| `get_file_meta` | `{ path: string }` | `{ path: string; name: string; size: number }`; fails for folders | Member 1 |
+| `read_dropped_file` | `{ path: string; start: number; end: number }` | `ArrayBuffer`; only for files dropped on Courier since it started | Member 1 |
 
-Events emitted to frontend:
-- `pill:file-dropped` → `{ paths: string[] }`
-- Native drag-drop is also available through the pill window `onDragDropEvent` listener. Browser mode uses HTML5 drop instead.
+`ShellInfo` tells the UI what it is drawn on:
+```ts
+{
+  os: string;
+  material: "liquid-glass" | "vibrancy" | "mica" | "none"; // behind the main window
+  seeThrough: boolean; // false on Linux without a compositor, where see-through comes out black
+  pill: {
+    style: "notch" | "glass" | "taskbar" | "floating";
+    notchWidth: number; notchHeight: number; // logical pixels, 0 without a notch
+    dockHeight: number; // taskbar thickness in logical pixels, 0 off a taskbar
+    anchor: "top" | "bottom"; side: "left" | "center" | "right"; // where it grows from
+  };
+}
+```
+
+Events:
+- `shell:changed` → `ShellInfo`, when the pill moves or the screens change.
+- `main:shown` → sent to the main window just before it appears, so it can animate in.
+- `welcome:closed` → when the first run's window goes, however it was closed.
+- `courier:sync` → sent between the pill and main windows by `platform.ts` to share the session and theme.
+
+File drops: the UI always handles DOM `drop` events. On macOS and Windows the webview sends them (`dragDropEnabled: false`). On Linux WebKitGTK withholds the files, so the shell catches the drop (`dragDropEnabled: true`) and `bridgeNativeDrops()` replays it as DOM events.
 
 ---
 

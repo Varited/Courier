@@ -1,60 +1,164 @@
-import { useEffect, useState } from 'react';
+import { MotionConfig, motion } from 'motion/react';
+import { useCallback, useEffect, useState } from 'react';
 import { AppShell } from './components/AppShell';
-import { FloatingPill } from './components/FloatingPill';
-import { getShellWindow, type ShellWindow } from './lib/platform';
-import { CourierProvider } from './state/courier-store';
+import { FloatingPill } from './components/pill/FloatingPill';
+import { windowPadding } from './components/pill/geometry';
+import { Welcome } from './components/welcome/Welcome';
+import { cn } from './lib/cn';
+import {
+  closeWelcomeWindow,
+  listenWelcomeClosed,
+  openWelcomeWindow,
+  setPillClickThrough,
+  showPillWindow,
+  toggleMainWindow,
+} from './lib/platform';
+import { useFileDrag } from './lib/useFileDrag';
+import { ShellProvider, useShell, useShellSource } from './lib/useShell';
+import { CourierProvider, useCourierStore } from './state/courier-store';
 
-function BrowserPreview() {
+/** The pill lands with a squash, as if it had just been let go. Once. */
+function PillArrival({ children }: { children: React.ReactNode }) {
+  const { pill } = useShell();
+  // A taskbar pill has no spare room around it to spread into.
+  const spread = pill.style === 'taskbar' ? 1.08 : 1.2;
   return (
-    <div className="relative h-screen overflow-hidden bg-[#05060a] text-[var(--text)]">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(228,176,106,0.12),_transparent_32%),radial-gradient(circle_at_80%_20%,_rgba(121,224,194,0.1),_transparent_28%)]" />
-      <div className="relative mx-auto flex h-screen max-w-[1280px] flex-col px-4 py-4">
-        <div className="mb-3 flex items-center justify-between text-xs text-[var(--text-muted)]">
-          <span>Courier web preview · drag a file onto the pill</span>
-          <span>Windows, macOS, and Linux ready</span>
-        </div>
-        <div className="relative min-h-0 flex-1 overflow-hidden rounded-[32px] border border-white/10 shadow-[0_40px_120px_rgba(0,0,0,0.45)]">
-          <AppShell compact />
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center px-4">
-            <div className="pointer-events-auto w-full max-w-[372px]">
-              <FloatingPill framed />
-            </div>
-          </div>
-        </div>
-      </div>
+    <motion.div
+      initial={{ scaleX: spread, scaleY: 0.7, opacity: 0 }}
+      animate={{ scaleX: 1, scaleY: 1, opacity: 1 }}
+      transition={{ type: 'spring', stiffness: 420, damping: 13, opacity: { duration: 0.08 } }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function PillWindow() {
+  const { pill, seeThrough } = useShell();
+  // No pill until the welcome has introduced it.
+  const { isNew, finishWelcome } = useCourierStore();
+  useEffect(() => {
+    // Empty, it would be a black box where windows cannot be see-through.
+    if (isNew && !seeThrough) return;
+    // In this order: on Linux a window that was never shown cannot be told
+    // anything about the pointer, and trying brings the whole app down.
+    void showPillWindow()
+      .then(() => setPillClickThrough(isNew))
+      .catch(() => undefined);
+  }, [isNew, seeThrough]);
+  // This window is always there, so it is the one to start the welcome, and to
+  // notice if that was closed before its end.
+  useEffect(() => {
+    if (!isNew) return undefined;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenWelcomeClosed(finishWelcome).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    openWelcomeWindow().catch((err) => {
+      console.warn('[courier] could not open the welcome', err);
+      finishWelcome();
+      void toggleMainWindow().catch(() => undefined);
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [finishWelcome, isNew]);
+  if (isNew) return null;
+  return (
+    <div
+      className={cn(
+        'flex h-full overflow-hidden',
+        pill.anchor === 'bottom' ? 'items-end' : 'items-start',
+        { left: 'justify-start', center: 'justify-center', right: 'justify-end' }[pill.side],
+      )}
+      style={windowPadding(pill)}
+    >
+      <PillArrival>
+        <FloatingPill />
+      </PillArrival>
     </div>
   );
 }
 
-function ShellRouter() {
-  const [shell, setShell] = useState<ShellWindow>('browser');
-
-  useEffect(() => {
-    void getShellWindow().then((next) => {
-      setShell(next);
-      document.documentElement.classList.toggle('shell-pill', next === 'pill');
-    });
-  }, []);
-
-  if (shell === 'pill') {
-    return (
-      <div className="flex h-screen items-start justify-center bg-transparent p-2">
-        <FloatingPill framed />
+function Browser({ landed }: { landed: boolean }) {
+  const { pill } = useShell();
+  const docked = pill.style === 'taskbar';
+  return (
+    <>
+      <AppShell />
+      {docked && <div aria-hidden="true" className="fixed inset-x-0 bottom-0 z-30 h-12 bg-[#0d1626]" />}
+      <div
+        className={cn(
+          'pointer-events-none fixed inset-x-0 z-40 flex justify-center',
+          docked ? 'bottom-1.5' : pill.style === 'notch' ? 'top-0' : 'top-1',
+        )}
+      >
+        <div className="pointer-events-auto">
+          {landed && (
+            <PillArrival>
+              <FloatingPill />
+            </PillArrival>
+          )}
+        </div>
       </div>
-    );
-  }
+    </>
+  );
+}
 
-  if (shell === 'main') {
-    return <AppShell nativeTitlebar />;
+/** In a browser the welcome covers the page, and the page is under it as it goes. */
+function Page() {
+  const { welcoming } = useCourierStore();
+  const [stage, setStage] = useState<'welcome' | 'leaving' | 'landed'>(welcoming ? 'welcome' : 'landed');
+  const [was, setWas] = useState(welcoming);
+  // Each showing is a new one, even if the last is still letting its paper fall.
+  const [run, setRun] = useState(0);
+  const [doneRun, setDoneRun] = useState(welcoming ? -1 : 0);
+  if (was !== welcoming) {
+    setWas(welcoming);
+    if (welcoming) {
+      setRun(run + 1);
+      setStage('welcome');
+    }
   }
+  const showing = stage !== 'welcome';
+  useEffect(() => {
+    if (showing) delete document.documentElement.dataset.dawn;
+  }, [showing]);
+  const onLeaving = useCallback(() => setStage('leaving'), []);
+  const onLanded = useCallback(() => setStage('landed'), []);
+  const onDone = useCallback(() => setDoneRun(run), [run]);
+  return (
+    <>
+      {showing && <Browser landed={stage === 'landed'} />}
+      {doneRun < run && <Welcome key={run} onLeaving={onLeaving} onLanded={onLanded} onDone={onDone} />}
+    </>
+  );
+}
 
-  return <BrowserPreview />;
+const closeWelcome = () => void closeWelcomeWindow().catch(() => undefined);
+
+function Windows() {
+  const shell = useShell();
+  useFileDrag();
+  if (shell.window === 'pill') return <PillWindow />;
+  if (shell.window === 'main') return <AppShell />;
+  if (shell.window === 'welcome') return <Welcome onDone={closeWelcome} />;
+  return <Page />;
 }
 
 export default function App() {
+  const shell = useShellSource();
+  if (!shell) return null;
   return (
-    <CourierProvider>
-      <ShellRouter />
-    </CourierProvider>
+    <ShellProvider value={shell}>
+      <MotionConfig reducedMotion="user">
+        <CourierProvider>
+          <Windows />
+        </CourierProvider>
+      </MotionConfig>
+    </ShellProvider>
   );
 }

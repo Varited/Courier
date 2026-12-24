@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { skipWelcome } from '../test-setup';
 import App from '../App';
 import { TOKEN_STORAGE_KEY, USER_STORAGE_KEY } from '../lib/api';
 
@@ -68,6 +69,7 @@ function seedSession() {
 
 beforeEach(() => {
   localStorage.clear();
+  skipWelcome();
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   vi.stubGlobal('WebSocket', SilentWebSocket);
@@ -175,7 +177,7 @@ describe('connection management UI', () => {
       );
       expect(call).toBeTruthy();
     });
-    expect(screen.queryByText('ada')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('ada')).not.toBeInTheDocument());
   });
 
   it('blocks a connection through the API', async () => {
@@ -192,7 +194,7 @@ describe('connection management UI', () => {
       expect(call).toBeTruthy();
       expect((call![1] as RequestInit).method).toBe('POST');
     });
-    expect(screen.queryByText('ada')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('ada')).not.toBeInTheDocument());
   });
 
   it('looks up an exact username and sends a connection request', async () => {

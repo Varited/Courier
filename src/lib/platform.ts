@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { BinarySource } from './transfer/types';
 
 export interface AppInfo {
   name: string;
@@ -16,15 +17,16 @@ export interface FileMeta {
   size: number;
 }
 
-export type ShellWindow = 'browser' | 'pill' | 'main';
+/** `welcome` is the see-through window the first run plays in. */
+export type ShellWindow = 'browser' | 'pill' | 'main' | 'welcome';
 export type HostPlatform = 'macos' | 'windows' | 'linux' | 'browser';
 
 export interface DroppedFile {
   name: string;
   size: number;
   path?: string;
-  /** The real browser `File`, present for HTML5 drops (not native Tauri drops). */
-  file?: File;
+  /** The real file. Live sends read their bytes from it, a slice at a time. */
+  file?: BinarySource;
 }
 
 /**
@@ -73,13 +75,86 @@ export function platformDeviceLabel(platform: HostPlatform): string {
 export async function getShellWindow(): Promise<ShellWindow> {
   if (!isTauriRuntime()) return 'browser';
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
-  return getCurrentWindow().label === 'pill' ? 'pill' : 'main';
+  const { label } = getCurrentWindow();
+  return label === 'pill' || label === 'welcome' ? label : 'main';
 }
 
 export async function toggleMainWindow(): Promise<void> {
   if (isTauriRuntime()) {
     await invoke('toggle_main_window');
   }
+}
+
+/** Opens the see-through window the welcome plays in, over the whole desktop. */
+export async function openWelcomeWindow(): Promise<void> {
+  if (isTauriRuntime()) await invoke('open_welcome');
+}
+
+/** Ends the welcome and opens the app proper. */
+export async function closeWelcomeWindow(): Promise<void> {
+  if (isTauriRuntime()) await invoke('close_welcome');
+}
+
+/** Shows this window, once there is something in it to see. */
+export async function showOwnWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().show();
+  await getCurrentWindow().setFocus();
+}
+
+/**
+ * Linux keeps the pill's window back until its page has loaded, because an
+ * empty see-through window shows whatever was in memory. Never takes focus.
+ */
+export async function showPillWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  if (!(await getCurrentWindow().isVisible())) await getCurrentWindow().show();
+}
+
+/** The middle of the resting pill, measured in the welcome window. */
+export async function getPillSpot(): Promise<PillPosition | null> {
+  return isTauriRuntime() ? invoke<PillPosition>('pill_spot') : null;
+}
+
+async function listenPlain(name: string, onEvent: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen(name, onEvent);
+}
+
+/** Fires when the welcome window goes, however it was closed. */
+export const listenWelcomeClosed = (onClosed: () => void) => listenPlain('welcome:closed', onClosed);
+
+/** Fires just before the main window appears. */
+export const listenMainShown = (onShown: () => void) => listenPlain('main:shown', onShown);
+
+/** What the title bar buttons do, where Courier draws its own. */
+export async function windowAction(action: 'minimize' | 'maximize' | 'close'): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const own = getCurrentWindow();
+  if (action === 'minimize') await own.minimize();
+  else if (action === 'maximize') await own.toggleMaximize();
+  else await own.close();
+}
+
+/** Reports whether this window is maximised, now and whenever that changes. */
+export async function listenMaximized(onChange: (maximized: boolean) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const own = getCurrentWindow();
+  const report = async () => onChange(await own.isMaximized());
+  await report();
+  return own.onResized(() => void report());
+}
+
+/** Lets clicks fall through the pill window while there is no pill in it. */
+export async function setPillClickThrough(through: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().setIgnoreCursorEvents(through);
 }
 
 export async function getPillPosition(): Promise<PillPosition | null> {
@@ -101,8 +176,177 @@ export async function resizePillWindow(width: number, height: number): Promise<v
   }
 }
 
+export interface PillGlassShape {
+  width: number;
+  height: number;
+  radius: number;
+  durationMs: number;
+}
+
+/** Morphs the native Liquid Glass view that sits behind the pill (macOS only). */
+export async function shapePillGlass(shape: PillGlassShape): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('shape_pill_glass', { ...shape });
+  }
+}
+
+/** How the pill sits on screen. See `docs/contracts.md`. */
+export type PillStyle = 'notch' | 'glass' | 'taskbar' | 'floating';
+
+/** What the OS paints behind the web content, if anything. */
+export type ShellMaterial = 'liquid-glass' | 'vibrancy' | 'mica' | 'none';
+
+export interface ShellInfo {
+  os: HostPlatform;
+  material: ShellMaterial;
+  /** Whether windows can be see-through. False on Linux without a compositor. */
+  seeThrough: boolean;
+  pill: {
+    style: PillStyle;
+    /** Physical notch size in points. Zero when there is no notch. */
+    notchWidth: number;
+    notchHeight: number;
+    /** Taskbar thickness in logical pixels. Zero when the pill is not on one. */
+    dockHeight: number;
+    /** The edges that stay planted while the pill grows. */
+    anchor: 'top' | 'bottom';
+    side: 'left' | 'center' | 'right';
+  };
+}
+
+const PILL_STYLES: PillStyle[] = ['notch', 'glass', 'taskbar', 'floating'];
+
+/**
+ * Browsers cannot see a notch, so Macs get the notch island and everyone else
+ * the floating pill. `?pill=notch|glass|taskbar|floating` previews the other shells.
+ */
+export function browserShellInfo(
+  os: HostPlatform = detectBrowserPlatform(),
+  search: string = typeof window === 'undefined' ? '' : window.location.search,
+): ShellInfo {
+  const requested = new URLSearchParams(search).get('pill') as PillStyle | null;
+  const style =
+    requested && PILL_STYLES.includes(requested) ? requested : os === 'macos' ? 'notch' : 'floating';
+  return {
+    os,
+    material: 'none',
+    seeThrough: false,
+    pill: {
+      style,
+      notchWidth: style === 'notch' ? 172 : 0,
+      notchHeight: style === 'notch' ? 34 : 0,
+      dockHeight: style === 'taskbar' ? 48 : 0,
+      anchor: style === 'taskbar' ? 'bottom' : 'top',
+      side: 'center',
+    },
+  };
+}
+
+export async function getShellInfo(): Promise<ShellInfo> {
+  if (!isTauriRuntime()) return browserShellInfo();
+  return invoke<ShellInfo>('get_shell_info');
+}
+
+/** Fires when the pill changes screens or crosses the middle of one. */
+export async function listenShellInfo(onChange: (info: ShellInfo) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<ShellInfo>('shell:changed', (event) => onChange(event.payload));
+}
+
+const SYNC_EVENT = 'courier:sync';
+
+/** Tells the other Courier window that stored preferences or the session changed. */
+export async function broadcastSync(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { emit } = await import('@tauri-apps/api/event');
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await emit(SYNC_EVENT, { from: getCurrentWindow().label });
+}
+
+export async function listenSync(onSync: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  const own = getCurrentWindow().label;
+  const unlisten = await listen<{ from: string }>(SYNC_EVENT, (event) => {
+    if (event.payload.from !== own) onSync();
+  });
+  // The nudge can outrun the write it is about, because each window has its own
+  // process. The storage event only fires once the new value can be read here.
+  window.addEventListener('storage', onSync);
+  return () => {
+    unlisten();
+    window.removeEventListener('storage', onSync);
+  };
+}
+
+/** Native window materials follow the app's theme rather than the page's. */
+export async function setNativeTheme(theme: 'system' | 'dark' | 'light'): Promise<void> {
+  if (isTauriRuntime()) await invoke('set_app_theme', { theme });
+}
+
+/** Shows an OS notification. In a browser this needs permission already granted. */
+export async function notify(title: string, body: string): Promise<void> {
+  if (isTauriRuntime()) {
+    // Both windows run the store; only the always-present pill speaks up.
+    if ((await getShellWindow()) === 'pill') await invoke('notify', { title, body });
+    return;
+  }
+  if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+}
+
+export async function requestNotificationAccess(): Promise<void> {
+  if (isTauriRuntime()) return;
+  if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+    await Notification.requestPermission();
+  }
+}
+
+/** `null` when the platform has no launch-at-login setting (browsers). */
+export async function getLaunchAtLogin(): Promise<boolean | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<boolean>('get_launch_at_login');
+}
+
+export async function setLaunchAtLogin(enabled: boolean): Promise<void> {
+  if (isTauriRuntime()) await invoke('set_launch_at_login', { enabled });
+}
+
+/**
+ * Saves a received file. The desktop app writes to Downloads and returns the
+ * path; a browser starts a normal download and has no path to give back.
+ */
+export async function saveReceivedFile(
+  name: string,
+  data: Uint8Array,
+  mimeType: string,
+): Promise<string | null> {
+  if (isTauriRuntime()) {
+    return invoke<string>('save_received_file', data, {
+      headers: { 'x-file-name': encodeURIComponent(name) },
+    });
+  }
+  const url = URL.createObjectURL(
+    new Blob([data as BlobPart], { type: mimeType || 'application/octet-stream' }),
+  );
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return null;
+}
+
 export async function startWindowDrag(): Promise<void> {
   if (!isTauriRuntime()) return;
+  // The pill's shell has to know a drag from its own moves, to dock it again.
+  if ((await getShellWindow()) === 'pill') {
+    await invoke('drag_pill');
+    return;
+  }
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   await getCurrentWindow().startDragging();
 }
@@ -118,44 +362,6 @@ export async function getFileMeta(path: string): Promise<FileMeta | null> {
   return invoke<FileMeta>('get_file_meta', { path });
 }
 
-export async function listenNativeFileDrop(
-  onDrop: (files: DroppedFile[]) => void,
-  onHover?: (hovering: boolean) => void,
-): Promise<() => void> {
-  if (!isTauriRuntime()) {
-    return () => undefined;
-  }
-
-  const { getCurrentWindow } = await import('@tauri-apps/api/window');
-  const unlisten = await getCurrentWindow().onDragDropEvent(async (event) => {
-    if (event.payload.type === 'over' || event.payload.type === 'enter') {
-      onHover?.(true);
-      return;
-    }
-    if (event.payload.type === 'leave') {
-      onHover?.(false);
-      return;
-    }
-    if (event.payload.type === 'drop') {
-      onHover?.(false);
-      const files: DroppedFile[] = [];
-      for (const path of event.payload.paths) {
-        const meta = await getFileMeta(path);
-        files.push(
-          meta ?? {
-            name: path.split(/[/\\]/).pop() || path,
-            size: 0,
-            path,
-          },
-        );
-      }
-      if (files.length > 0) onDrop(files);
-    }
-  });
-
-  return unlisten;
-}
-
 export function readBrowserDrop(event: { dataTransfer?: DataTransfer | null }): DroppedFile[] {
   const list = event.dataTransfer?.files;
   if (!list || list.length === 0) return [];
@@ -164,4 +370,59 @@ export function readBrowserDrop(event: { dataTransfer?: DataTransfer | null }): 
     size: file.size,
     file,
   }));
+}
+
+/** A dropped file on disk, read through the shell only as slices are needed. */
+async function openDroppedFile(path: string): Promise<BinarySource> {
+  const { name, size } = await invoke<FileMeta>('get_file_meta', { path });
+  return {
+    name,
+    size,
+    slice: (start, end) => ({
+      arrayBuffer: () => invoke<ArrayBuffer>('read_dropped_file', { path, start, end }),
+    }),
+  };
+}
+
+/**
+ * WebKitGTK tells a page that something is being dragged but never hands over
+ * the files, so on Linux the shell catches drops itself. This replays them as
+ * the DOM drag events every other platform sends. Elsewhere the shell leaves
+ * drops to the webview (`dragDropEnabled: false`) and this never fires.
+ */
+export async function bridgeNativeDrops(): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+  let over: Element | null = null;
+
+  const fire = (type: string, target: Element, related: Element | null = null, files: BinarySource[] = []) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, relatedTarget: related });
+    Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files } });
+    target.dispatchEvent(event);
+  };
+  // GTK reports logical pixels, which are CSS pixels, whatever the type says.
+  const under = ({ x, y }: { x: number; y: number }) =>
+    document.elementFromPoint(x, y) ?? document.documentElement;
+
+  return getCurrentWebview().onDragDropEvent(({ payload }) => {
+    if (payload.type === 'leave') {
+      if (over) fire('dragleave', over);
+      over = null;
+      return;
+    }
+    if (payload.type === 'drop') {
+      over = null;
+      void Promise.all(payload.paths.map(openDroppedFile))
+        .catch(() => [])
+        .then((files) => fire('drop', under(payload.position), null, files));
+      return;
+    }
+    const next = under(payload.position);
+    if (next !== over) {
+      fire('dragenter', next, over);
+      if (over) fire('dragleave', over, next);
+      over = next;
+    }
+    fire('dragover', next);
+  });
 }
