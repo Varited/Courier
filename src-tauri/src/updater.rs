@@ -292,16 +292,19 @@ pub fn verify_digest_hex(actual_hex: &str, expected_hex: &str) -> Result<(), Str
     Ok(())
 }
 
-fn http_client() -> Result<reqwest::Client, String> {
+fn http_client(current_version: &str) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
-        .user_agent(format!("Courier/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("Courier/{current_version}"))
         .build()
         .map_err(|e| format!("Could not initialize updater client: {e}"))
 }
 
 #[tauri::command(async)]
-pub async fn check_for_update() -> Result<Option<UpdateInfo>, String> {
-    let client = http_client()?;
+pub async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+    // Use Tauri's runtime bundle version (set by `--config` in release.yml),
+    // NOT `env!("CARGO_PKG_VERSION")`, which stays at Cargo.toml's 0.1.0.
+    let current_version = app.package_info().version.to_string();
+    let client = http_client(&current_version)?;
     let resp = client
         .get(GITHUB_LATEST_RELEASE_URL)
         .header("Accept", "application/vnd.github+json")
@@ -324,7 +327,7 @@ pub async fn check_for_update() -> Result<Option<UpdateInfo>, String> {
     let prefer_appimage = std::env::var_os("APPIMAGE").is_some();
     Ok(parse_release(
         &release,
-        env!("CARGO_PKG_VERSION"),
+        &current_version,
         std::env::consts::OS,
         prefer_appimage,
     ))
@@ -361,7 +364,8 @@ async fn download_and_verify(
     target_path: &Path,
     expected_sha: &str,
 ) -> Result<(), String> {
-    let client = http_client()?;
+    let current_version = app.package_info().version.to_string();
+    let client = http_client(&current_version)?;
     let resp = client
         .get(&update.download_url)
         .send()

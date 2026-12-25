@@ -149,12 +149,16 @@ fn window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
 // Commands
 // ---------------------------------------------------------------------------
 
-#[tauri::command]
-fn get_app_info() -> AppInfo {
+fn app_info_for_version(version: &str) -> AppInfo {
     AppInfo {
         name: "Courier".to_string(),
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: version.to_string(),
     }
+}
+
+#[tauri::command]
+fn get_app_info(app: AppHandle) -> AppInfo {
+    app_info_for_version(&app.package_info().version.to_string())
 }
 
 #[tauri::command]
@@ -1228,9 +1232,9 @@ mod tests {
 
     #[test]
     fn get_app_info_returns_courier_metadata() {
-        let info = get_app_info();
+        let info = app_info_for_version("0.3.1");
         assert_eq!(info.name, "Courier");
-        assert!(!info.version.is_empty());
+        assert_eq!(info.version, "0.3.1");
     }
 
     #[test]
