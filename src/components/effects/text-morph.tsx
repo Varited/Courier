@@ -2,14 +2,14 @@
  * Letters that glide to their new place when a label changes.
  * Adapted from Motion Primitives (MIT) — https://motion-primitives.com/docs/text-morph
  */
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
 import { useId, useMemo } from 'react';
 
 const SPRING = { type: 'spring', stiffness: 280, damping: 24, mass: 0.3 } as const;
 
 export function TextMorph({ children, className }: { children: string; className?: string }) {
   const id = useId();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const letters = useMemo(() => {
     const seen: Record<string, number> = {};
     return Array.from(children).map((char) => {

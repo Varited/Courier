@@ -31,32 +31,53 @@ const RECORD = () => new Promise((done) => {
     performance.now() - t0 < 900 ? requestAnimationFrame(step) : done(out); };
   p0 = document.querySelector('.pill button'); p0.click(); requestAnimationFrame(step);
 });
+
+const { spawn } = require('child_process');
+const exe = process.env.LOCALAPPDATA + '/Courier/courier.exe';
+let browser, pill;
+async function start(label) {
+  if (browser) { await browser.close().catch(() => {}); execFileSync('taskkill', ['/F', '/T', '/IM', 'courier.exe']); await sleep(2000); }
+  spawn(exe, { detached: true, stdio: 'ignore' }).unref();
+  browser = pill = undefined;
+  for (let i = 0; i < 40 && !browser; i++) { try { browser = await chromium.connectOverCDP('http://127.0.0.1:9222'); } catch { await sleep(500); } }
+  for (let i = 0; i < 20 && !pill; i++) { await sleep(500); for (const p of browser.contexts().flatMap((c) => c.pages())) if ((await p.evaluate(() => document.documentElement.dataset.shell).catch(() => '')) === 'pill') pill = p; }
+  if (label === 'first') {
+    await pill.evaluate(() => localStorage.setItem('courier.prefs', JSON.stringify({ onboarded: true })));
+    await pill.evaluate(() => window.__TAURI_INTERNALS__.invoke('close_welcome')).catch(() => {});
+    await sleep(1500); return start('after welcome');
+  }
+  await sleep(2500); console.log('--', label, 'rest', rect(), await look());
+}
+const look = () => pill.evaluate(() => { const p = document.querySelector('.pill'); return JSON.stringify({ ...p.dataset, w: p.offsetWidth, h: p.offsetHeight }); });
+const frames = async (what) => { const f = await pill.evaluate(RECORD); const w = f.map((x) => x[1] + 'x' + x[2]).filter((x, i, a) => x !== a[i - 1]); console.log(what, w.length, 'distinct sizes:', w.slice(0, 8).join(' '), '...', w.at(-1)); await sleep(400); };
 (async () => {
   fs.mkdirSync('shots', { recursive: true });
-  let browser;
-  for (let i = 0; i < 30 && !browser; i++) { try { browser = await chromium.connectOverCDP('http://127.0.0.1:9222'); } catch { await sleep(1000); } }
-  const pages = () => browser.contexts().flatMap((c) => c.pages());
-  await sleep(3000);
-  let pill;
-  for (const p of pages()) { const k = await p.evaluate(() => document.documentElement.dataset.shell); console.log('window', k); if (k === 'pill') pill = p; }
-  await pill.evaluate(() => localStorage.setItem('courier.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('courier.prefs') || '{}'), onboarded: true })));
-  for (const p of pages()) if (await p.evaluate(() => document.documentElement.dataset.shell) === 'welcome') ps(`Get-Process msedgewebview2 | Out-Null`), await p.evaluate(() => window.__TAURI_INTERNALS__.invoke('close_welcome')).catch(() => {});
-  await pill.reload(); await sleep(2500);
-  console.log('reduced motion:', await pill.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), 'dpr', await pill.evaluate(() => devicePixelRatio));
-  console.log('rest', rect());
-  for (const what of ['open', 'close']) {
-    const f = await pill.evaluate(RECORD);
-    console.log(what, f.length, 'frames [ms,w,h,winW,winH]:', JSON.stringify(f.filter((_, i) => i < 12 || i % 6 === 0)));
-    await sleep(500);
+  await start('first');
+  await frames('open'); await frames('close');
+  if (process.argv[2] !== 'old') {
+    let [x, y] = mid(rect());
+    // Dropped in the open, then clicked at once.
+    ps(`[W]::SetCursorPos(${x},${y})|Out-Null; Down; Glide ${x} ${y} 400 300; Start-Sleep -m 60; Up; "let go: $(Rect)"; Start-Sleep -m 350; Down; Start-Sleep -m 40; Up; Start-Sleep -m 900; "clicked: $(Rect)"; Shot '1-dragged-and-opened'`).split('\n').forEach((l) => console.log(l));
+    console.log(await look());
+    await frames('close'); await sleep(600); console.log('closed', rect(), await look()); ps(`Shot '2-closed-where-dropped'`);
+    await start('restarted'); 
+    await pill.evaluate(() => document.querySelector('.pill button').click()); await sleep(800);
+    await pill.evaluate(() => document.querySelector('[aria-label="Stand the pill up"]').click()); await sleep(1200);
+    console.log('upright', rect(), await look()); ps(`Shot '3-upright'`);
+    await start('restarted upright');
+    [x, y] = mid(rect());
+    ps(`[W]::SetCursorPos(${x},${y})|Out-Null; Down; Glide ${x} ${y} 700 420; Start-Sleep -m 60; Up`); await sleep(900); console.log('upright, moved', rect(), await look());
+    [x, y] = mid(rect());
+    ps(`[W]::SetCursorPos(${x},${y})|Out-Null; Down; Glide ${x} ${y} 300 744; Start-Sleep -m 60; Up`); await sleep(1500); console.log('back on the taskbar', rect(), await look()); ps(`Shot '4-docked-again'`);
+    await start('restarted docked');
+    await pill.evaluate(() => document.querySelector('.pill button').click()); await sleep(800);
+    await pill.evaluate(() => document.querySelector('[aria-label="Stand the pill up"]').click()); await sleep(1500);
+    console.log('stood up from the taskbar', rect(), await look()); ps(`Shot '5-upright-from-taskbar'`);
   }
-  console.log('rest', rect());
-  // A real drag, then a real click.
-  let r = rect(); let [x, y] = mid(r);
-  ps(`[W]::SetCursorPos(${x},${y})|Out-Null; Down; Glide ${x} ${y} 400 300; Start-Sleep -m 100; Up; "just after: $(Rect)"; Shot 'dragged'`).split('\n').forEach((l) => console.log(l));
-  await sleep(900); r = rect(); console.log('0.9s after drag', r); ps(`Shot 'dragged-later'`);
-  [x, y] = mid(r);
-  console.log(ps(`[W]::SetCursorPos(${x},${y})|Out-Null; Start-Sleep -m 200; Down; Start-Sleep -m 60; Up; 1..5 | % { Start-Sleep -m 60; Shot "opening-$_"; Rect }`));
-  await sleep(800); console.log('open at', rect(), await pill.evaluate(() => document.querySelector('.pill').dataset.open)); ps(`Shot 'opened'`);
-  await pill.evaluate(() => document.querySelector('.pill button').click()); await sleep(1000); console.log('closed at', rect()); ps(`Shot 'closed'`);
+  // Settings > Accessibility > Visual effects > Animation effects: off.
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Name S -Namespace N -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a,uint b,IntPtr c,uint d);'; [N.S]::SystemParametersInfo(0x1043,0,[IntPtr]::Zero,3)`]);
+  await start('animation effects off');
+  console.log('reduced motion:', await pill.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches));
+  await frames('open'); await frames('close');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

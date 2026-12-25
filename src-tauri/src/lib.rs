@@ -26,8 +26,9 @@ use tauri_plugin_notification::NotificationExt as _;
 const OPEN_WIDTH: f64 = 432.0;
 /// The collapsed pill window, in logical pixels, as in `tauri.conf.json`.
 const RESTING_SIZE: (f64, f64) = (212.0, 92.0);
-/// A pill window no taller than this is collapsed, in logical pixels.
-const COLLAPSED_HEIGHT: f64 = 100.0;
+/// A pill window this thin one way or the other is collapsed, in logical pixels.
+/// It lies flat or stands upright, and an open one is thicker both ways.
+const COLLAPSED_THICKNESS: f64 = 100.0;
 /// The window the welcome plays in. It exists only while it plays.
 const WELCOME: &str = "welcome";
 /// The welcome where windows cannot be see-through, in logical pixels.
@@ -46,6 +47,18 @@ pub struct PillPosition {
     pub y: f64,
 }
 
+/// The resting pill window as it is kept on disk. Files from before the pill
+/// could stand upright have no size.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct RestingPlace {
+    x: f64,
+    y: f64,
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileMeta {
     pub path: String,
@@ -62,13 +75,17 @@ struct DroppedFiles(Mutex<HashSet<PathBuf>>);
 
 struct PillState {
     info: ShellInfo,
-    position: Option<PillPosition>,
+    /// Where the collapsed pill was last seen.
+    resting: Option<Rect>,
     /// Where the pill window should be. Kept here because GTK applies sizes
     /// later than it is asked to, and reports the old one until then.
     rect: Rect,
     /// Where the user left the right edge of a docked pill.
     #[cfg(target_os = "windows")]
     dock_right: Option<f64>,
+    /// The user took the pill off the taskbar and left it somewhere else.
+    #[cfg(target_os = "windows")]
+    lifted: bool,
     /// The user has hold of the pill, so its moves are theirs and not ours.
     #[cfg(target_os = "windows")]
     held: bool,
@@ -93,7 +110,7 @@ impl Default for ShellState {
                     side: Side::Center,
                 },
             },
-            position: None,
+            resting: None,
             rect: Rect {
                 x: 0.0,
                 y: 0.0,
@@ -102,6 +119,8 @@ impl Default for ShellState {
             },
             #[cfg(target_os = "windows")]
             dock_right: None,
+            #[cfg(target_os = "windows")]
+            lifted: false,
             #[cfg(target_os = "windows")]
             held: false,
             #[cfg(target_os = "windows")]
@@ -240,7 +259,12 @@ fn drag_pill(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn get_pill_position(app: AppHandle) -> Result<Option<PillPosition>, String> {
-    with_pill(&app, |pill| pill.position)
+    with_pill(&app, |pill| {
+        pill.resting.map(|rect| PillPosition {
+            x: rect.x,
+            y: rect.y,
+        })
+    })
 }
 
 #[tauri::command]
@@ -258,9 +282,28 @@ fn set_pill_position(app: AppHandle, x: f64, y: f64) -> Result<PillPosition, Str
     })
 }
 
+/// Takes the pill off the taskbar and leaves it just above, where there is room
+/// for it to stand upright. Does nothing to a pill that is not on one.
+#[tauri::command]
+fn lift_pill(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let (shell, rect) = with_pill(&app, |state| (state.info.pill, state.rect))?;
+        if shell.style == PillStyle::Taskbar {
+            let pill = window(&app, "pill")?;
+            return float_pill(&app, &pill, rect);
+        }
+    }
+    let _ = app;
+    Ok(())
+}
+
 #[tauri::command]
 fn resize_pill(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     let pill = window(&app, "pill")?;
+    // A click can follow a drag before anything else has noticed it is over.
+    #[cfg(target_os = "windows")]
+    land_pill(&app, &pill)?;
     let scale = pill.scale_factor().map_err(text)?;
     let (shell, next) = with_pill(&app, |state| {
         let shell = state.info.pill;
@@ -547,18 +590,28 @@ fn position_store_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_dir(app)?.join("pill-position.json"))
 }
 
-fn remember_position(app: &AppHandle, position: PillPosition) -> Result<(), String> {
+fn remember_position(app: &AppHandle, rect: Rect) -> Result<(), String> {
     let changed = with_pill(app, |pill| {
-        pill.position.replace(position) != Some(position)
+        let changed = pill.resting.replace(rect) != Some(rect);
+        // Off the taskbar because there is none is not a choice to remember.
+        #[cfg(target_os = "windows")]
+        let changed = changed && pill.lifted;
+        changed
     })?;
     if changed {
-        let payload = serde_json::to_vec_pretty(&position).map_err(text)?;
+        let payload = serde_json::to_vec_pretty(&RestingPlace {
+            x: rect.x,
+            y: rect.y,
+            width: Some(rect.width),
+            height: Some(rect.height),
+        })
+        .map_err(text)?;
         fs::write(position_store_path(app)?, payload).map_err(text)?;
     }
     Ok(())
 }
 
-fn load_pill_position(app: &AppHandle) -> Option<PillPosition> {
+fn load_resting_place(app: &AppHandle) -> Option<RestingPlace> {
     let raw = fs::read(position_store_path(app).ok()?).ok()?;
     serde_json::from_slice(&raw).ok()
 }
@@ -595,6 +648,10 @@ fn default_pill_position(
     })
 }
 
+fn is_collapsed(rect: Rect, scale: f64) -> bool {
+    rect.width.min(rect.height) <= (COLLAPSED_THICKNESS * scale).ceil()
+}
+
 /// Looks again at where a resting pill is: remembers it, and tells the page if
 /// it should now open in another direction.
 fn pill_settled(app: &AppHandle) -> Result<(), String> {
@@ -602,18 +659,12 @@ fn pill_settled(app: &AppHandle) -> Result<(), String> {
     let scale = pill.scale_factor().map_err(text)?;
     let (style, rect) = with_pill(app, |state| (state.info.pill.style, state.rect))?;
     // Only a collapsed pill has a resting place worth remembering.
-    if style == PillStyle::Notch || rect.height > (COLLAPSED_HEIGHT * scale).ceil() {
+    if style == PillStyle::Notch || !is_collapsed(rect, scale) {
         return Ok(());
     }
     let docked = style == PillStyle::Taskbar;
     if !docked {
-        remember_position(
-            app,
-            PillPosition {
-                x: rect.x,
-                y: rect.y,
-            },
-        )?;
+        remember_position(app, rect)?;
     }
     let (anchor, side) = shell::anchors_for(rect, area_for(&pill, rect)?, OPEN_WIDTH * scale);
     let changed = with_pill(app, |state| {
@@ -637,8 +688,10 @@ fn place_pill(app: &AppHandle) -> Result<(), String> {
     let pill = window(app, "pill")?;
 
     #[cfg(target_os = "windows")]
-    if let Some(dock) = taskbar::find() {
-        return dock_pill(app, &pill, dock);
+    if !with_pill(app, |state| state.lifted)? {
+        if let Some(dock) = taskbar::find() {
+            return dock_pill(app, &pill, dock);
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -680,14 +733,21 @@ fn place_pill(app: &AppHandle) -> Result<(), String> {
             width: (RESTING_SIZE.0 * scale).round(),
             height: (RESTING_SIZE.1 * scale).round(),
         };
-        let wanted = match load_pill_position(app) {
-            Some(position) => position,
-            None => default_pill_position(&pill, size, style)?,
-        };
-        let rect = Rect {
-            x: wanted.x,
-            y: wanted.y,
-            ..size
+        let rect = match load_resting_place(app) {
+            Some(place) => Rect {
+                x: place.x,
+                y: place.y,
+                width: place.width.unwrap_or(size.width),
+                height: place.height.unwrap_or(size.height),
+            },
+            None => {
+                let wanted = default_pill_position(&pill, size, style)?;
+                Rect {
+                    x: wanted.x,
+                    y: wanted.y,
+                    ..size
+                }
+            }
         };
         let placed = rect.clamped_to(area_for(&pill, rect)?);
         with_pill(app, |state| state.rect = placed)?;
@@ -717,7 +777,7 @@ fn dock_pill(app: &AppHandle, pill: &WebviewWindow, dock: shell::Dock) -> Result
             anchor: dock.anchor,
             side: state.info.pill.side,
         };
-        if arriving || state.rect.height <= (COLLAPSED_HEIGHT * scale).ceil() {
+        if arriving || is_collapsed(state.rect, scale) {
             let height = if arriving {
                 dock.bar.height
             } else {
@@ -737,6 +797,117 @@ fn dock_pill(app: &AppHandle, pill: &WebviewWindow, dock: shell::Dock) -> Result
         app.emit("shell:changed", info).map_err(text)?;
     }
     pill_settled(app)
+}
+
+/// Lets the pill stay where the user put it, away from the taskbar. `from` is
+/// the docked pill's window as it was let go, open or not.
+#[cfg(target_os = "windows")]
+fn float_pill(app: &AppHandle, pill: &WebviewWindow, from: Rect) -> Result<(), String> {
+    let scale = pill.scale_factor().map_err(text)?;
+    let shell = with_pill(app, |state| state.info.pill)?;
+    let bar = shell::resized(
+        from,
+        from.width,
+        (shell.dock_height * scale).round(),
+        shell.anchor,
+        Side::Center,
+    );
+    let rest = shell::recentred(
+        bar,
+        (RESTING_SIZE.0 * scale).round(),
+        (RESTING_SIZE.1 * scale).round(),
+    );
+    let area = area_for(pill, rest)?;
+    let rest = rest.clamped_to(area);
+    let (anchor, side) = shell::anchors_for(rest, area, OPEN_WIDTH * scale);
+    // An open pill stays open. The page fits its window again once it is told.
+    let rect = if is_collapsed(from, scale) {
+        rest
+    } else {
+        shell::resized(rest, from.width, from.height, anchor, side)
+    };
+    let info = with_pill(app, |state| {
+        state.lifted = true;
+        state.rect = rect;
+        state.info.pill = PillShell {
+            style: PillStyle::Floating,
+            dock_height: 0.0,
+            anchor,
+            side,
+            ..state.info.pill
+        };
+        state.info.clone()
+    })?;
+    put_pill(pill, rect)?;
+    app.emit("shell:changed", info).map_err(text)?;
+    remember_position(app, rest)
+}
+
+/// Takes in where the pill was let go, if it has been. On the taskbar it docks,
+/// and anywhere else it stays put. Safe to call at any time.
+#[cfg(target_os = "windows")]
+fn land_pill(app: &AppHandle, pill: &WebviewWindow) -> Result<(), String> {
+    if !with_pill(app, |state| state.held)? {
+        return Ok(());
+    }
+    let scale = pill.scale_factor().map_err(text)?;
+    let position = pill.outer_position().map_err(text)?;
+    let still_held = taskbar::dragging();
+    let (shell, rect) = with_pill(app, |state| {
+        state.held = still_held;
+        state.rect.x = position.x as f64;
+        state.rect.y = position.y as f64;
+        (state.info.pill, state.rect)
+    })?;
+    if still_held {
+        return Ok(());
+    }
+    // An open pill is judged by the bar it hangs from, not by its middle.
+    let thickness = if shell.style == PillStyle::Taskbar {
+        shell.dock_height
+    } else {
+        RESTING_SIZE.1
+    };
+    let rest = if is_collapsed(rect, scale) {
+        rect
+    } else {
+        shell::resized(
+            rect,
+            rect.width,
+            thickness * scale,
+            shell.anchor,
+            Side::Center,
+        )
+    };
+    match taskbar::find() {
+        Some(dock) if dock.catches(rest) => {
+            let right = rect.x + rect.width;
+            with_pill(app, |state| {
+                state.lifted = false;
+                state.dock_right = Some(right);
+            })?;
+            let _ = fs::remove_file(position_store_path(app)?);
+            let payload = serde_json::to_vec(&right).map_err(text)?;
+            fs::write(dock_store_path(app)?, payload).map_err(text)?;
+            if shell.style != PillStyle::Taskbar {
+                return dock_pill(app, pill, dock);
+            }
+            // One that never left drops back onto the bar, open or not.
+            let rect = with_pill(app, |state| {
+                state.rect = dock.place(state.rect.width, state.rect.height, Some(right));
+                state.rect
+            })?;
+            put_pill(pill, rect)
+        }
+        _ if shell.style == PillStyle::Taskbar => float_pill(app, pill, rect),
+        _ => {
+            with_pill(app, |state| state.lifted = true)?;
+            // Forgotten first, so that this place is written even if the pill
+            // has rested here before.
+            with_pill(app, |state| state.resting = None)?;
+            pill_settled(app)
+        }
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -767,37 +938,13 @@ fn tend_pill(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     }
 
-    let (style, held) = with_pill(app, |state| (state.info.pill.style, state.held))?;
-    if held {
-        if taskbar::dragging() {
-            return Ok(());
-        }
-        // Let go. A docked pill keeps its new place along the bar and drops back
-        // onto it, however far it was pulled away.
-        let position = pill.outer_position().map_err(text)?;
-        let right = with_pill(app, |state| {
-            state.held = false;
-            state.rect.x = position.x as f64;
-            state.rect.y = position.y as f64;
-            if style == PillStyle::Taskbar {
-                state.dock_right = Some(state.rect.x + state.rect.width);
-            }
-            state.dock_right
-        })?;
-        if let (PillStyle::Taskbar, Some(right)) = (style, right) {
-            let payload = serde_json::to_vec(&right).map_err(text)?;
-            fs::write(dock_store_path(app)?, payload).map_err(text)?;
-            // An open pill drops back too, with the edge it hangs from in place.
-            if let Some(dock) = taskbar::find() {
-                let rect = with_pill(app, |state| {
-                    state.rect = dock.place(state.rect.width, state.rect.height, Some(right));
-                    state.rect
-                })?;
-                put_pill(&pill, rect)?;
-            }
-        }
+    land_pill(app, &pill)?;
+    let (style, held, lifted) = with_pill(app, |state| {
+        (state.info.pill.style, state.held, state.lifted)
+    })?;
+    if held || lifted {
+        return Ok(());
     }
-
     match taskbar::find() {
         Some(dock) => {
             dock_pill(app, &pill, dock)?;
@@ -945,15 +1092,25 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
             .ok()
             .and_then(|path| fs::read(path).ok())
             .and_then(|raw| serde_json::from_slice(&raw).ok());
-        with_pill(app, |state| state.dock_right = saved)?;
+        // Written only for a pill that was left somewhere else on purpose.
+        let lifted = position_store_path(app).is_ok_and(|path| path.exists());
+        with_pill(app, |state| {
+            state.dock_right = saved;
+            state.lifted = lifted;
+        })?;
     }
     place_pill(app)?;
     let handle = app.clone();
     window(app, "pill")?.on_window_event(move |event| {
         if let WindowEvent::Moved(position) = event {
-            // On the taskbar only `tend_pill` says where the pill is.
-            let docked = with_pill(&handle, |state| state.info.pill.style == PillStyle::Taskbar);
-            if docked.unwrap_or(false) {
+            // On the taskbar only `tend_pill` says where the pill is, and one in
+            // the user's hand has not settled anywhere yet.
+            #[cfg(target_os = "windows")]
+            if with_pill(&handle, |state| {
+                state.held || state.info.pill.style == PillStyle::Taskbar
+            })
+            .unwrap_or(true)
+            {
                 return;
             }
             let _ = with_pill(&handle, |state| {
@@ -1033,6 +1190,7 @@ pub fn run() {
             close_welcome,
             pill_spot,
             drag_pill,
+            lift_pill,
             get_pill_position,
             set_pill_position,
             resize_pill,

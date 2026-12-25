@@ -149,16 +149,25 @@ function Windows() {
   return <Page />;
 }
 
+/** Follows the system on animations, unless Settings says to play them all. */
+function Motion({ children }: { children: React.ReactNode }) {
+  const { alwaysAnimate } = useCourierStore();
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-animate', alwaysAnimate);
+  }, [alwaysAnimate]);
+  return <MotionConfig reducedMotion={alwaysAnimate ? 'never' : 'user'}>{children}</MotionConfig>;
+}
+
 export default function App() {
   const shell = useShellSource();
   if (!shell) return null;
   return (
     <ShellProvider value={shell}>
-      <MotionConfig reducedMotion="user">
-        <CourierProvider>
+      <CourierProvider>
+        <Motion>
           <Windows />
-        </CourierProvider>
-      </MotionConfig>
+        </Motion>
+      </CourierProvider>
     </ShellProvider>
   );
 }

@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotionConfig } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { CourierMark } from '../CourierMark';
@@ -10,7 +10,7 @@ const BEATS = ['rest', 'open', 'sent', 'rest'] as const;
 
 /** A desk in miniature, with the pill doing what it does all day. */
 export function PillScene({ desk }: { desk: Desk }) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [beat, setBeat] = useState(0);
   useEffect(() => {
     if (reduceMotion) return undefined;

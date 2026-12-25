@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { loadPreferences } from '../lib/prefs';
+import { skipWelcome } from '../test-setup';
 
 vi.mock('../lib/sound', () => ({
   play: vi.fn(),
@@ -16,6 +17,7 @@ vi.mock('../lib/sound', () => ({
 /** Everything the page asked of the shell, in order. */
 let asked: string[] = [];
 let launchesAtLogin: boolean | null = null;
+let pillStyle = 'floating';
 
 function open(label: 'pill' | 'main' | 'welcome', os = 'windows') {
   mockWindows(label, ...['pill', 'main', 'welcome'].filter((other) => other !== label));
@@ -31,7 +33,7 @@ function open(label: 'pill' | 'main' | 'welcome', os = 'windows') {
         os,
         material: 'none',
         seeThrough: true,
-        pill: { style: 'floating', notchWidth: 0, notchHeight: 0, dockHeight: 0, anchor: 'top', side: 'center' },
+        pill: { style: pillStyle, notchWidth: 0, notchHeight: 0, dockHeight: 48, anchor: 'top', side: 'center' },
       };
     },
     { shouldMockEvents: true },
@@ -43,6 +45,7 @@ beforeEach(() => {
   localStorage.clear();
   asked = [];
   launchesAtLogin = null;
+  pillStyle = 'floating';
 });
 afterEach(async () => {
   cleanup();
@@ -103,6 +106,28 @@ describe('a window without a frame', () => {
     open('main', 'macos');
     await screen.findByRole('button', { name: 'Settings' });
     expect(screen.queryByRole('button', { name: 'Minimize' })).not.toBeInTheDocument();
+  });
+});
+
+describe('a pill on the taskbar', () => {
+  it('comes off it to stand up, because there is no room on it', async () => {
+    skipWelcome();
+    pillStyle = 'taskbar';
+    const user = userEvent.setup();
+    open('pill');
+    await user.click(await screen.findByRole('button', { name: /Toggle Courier pill/ }));
+    await user.click(await screen.findByRole('button', { name: 'Stand the pill up' }));
+    expect(asked).toContain('lift_pill');
+    expect(loadPreferences().uprightPill).toBe(true);
+  });
+
+  it('opens the main window to sign in', async () => {
+    skipWelcome();
+    const user = userEvent.setup();
+    open('pill');
+    await user.click(await screen.findByRole('button', { name: /Toggle Courier pill/ }));
+    await user.click(await screen.findByRole('button', { name: 'Sign in' }));
+    expect(asked).toContain('toggle_main_window');
   });
 });
 

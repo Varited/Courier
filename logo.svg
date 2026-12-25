@@ -1,32 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
   <defs>
-    <linearGradient id="bg" x1="160" y1="80" x2="900" y2="960" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1A1612"/>
-      <stop offset="1" stop-color="#07080C"/>
+    <linearGradient id="night" x1="180" y1="40" x2="820" y2="1000" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2459E6"/>
+      <stop offset="0.52" stop-color="#0E256B"/>
+      <stop offset="1" stop-color="#081541"/>
     </linearGradient>
-    <linearGradient id="rim" x1="220" y1="180" x2="820" y2="860" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#F0C27A"/>
-      <stop offset="0.55" stop-color="#C9843A"/>
-      <stop offset="1" stop-color="#79E0C2"/>
-    </linearGradient>
-    <linearGradient id="pill" x1="196" y1="392" x2="828" y2="632" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2A241C"/>
-      <stop offset="1" stop-color="#12151C"/>
-    </linearGradient>
-    <filter id="glow" x="-20%" y="-40%" width="140%" height="180%">
-      <feGaussianBlur stdDeviation="18" result="b"/>
-      <feMerge>
-        <feMergeNode in="b"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
+    <radialGradient id="dawn" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 1040) rotate(-138) scale(690 470)">
+      <stop stop-color="#FFB48A"/>
+      <stop offset="0.45" stop-color="#F0604F" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#F0604F" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="228"/></clipPath>
   </defs>
-  <rect width="1024" height="1024" rx="228" fill="url(#bg)"/>
-  <rect x="36" y="36" width="952" height="952" rx="204" stroke="url(#rim)" stroke-width="18" opacity="0.85"/>
-  <g filter="url(#glow)">
-    <rect x="168" y="392" width="688" height="240" rx="120" fill="url(#pill)" stroke="url(#rim)" stroke-width="14"/>
-    <circle cx="292" cy="512" r="42" fill="#79E0C2"/>
-    <path d="M430 512h214" stroke="#F3EEE4" stroke-width="28" stroke-linecap="round"/>
-    <path d="M596 452l86 60-86 60" stroke="#E4B06A" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#night)"/>
+    <rect width="1024" height="1024" fill="url(#dawn)"/>
+  </g>
+  <!-- The same pill, dot and arrow as src/components/CourierMark.tsx. -->
+  <g transform="translate(128 320) scale(16)">
+    <rect x="1.5" y="1.5" width="45" height="21" rx="10.5" fill="#071233" fill-opacity="0.55" stroke="#fff" stroke-width="3"/>
+    <circle cx="12.5" cy="12" r="3.8" fill="#FF6055"/>
+    <path d="M21 12h14m-5-5 5.2 5-5.2 5" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>

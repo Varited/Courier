@@ -1,6 +1,6 @@
 import { CircleCheck, CircleX, FolderOpen, Undo2, X } from 'lucide-react';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
-import type { InboxItem, TransferItem } from '../../lib/demo';
+import type { InboxItem, TransferItem } from '../../lib/model';
 import { openFileLocation } from '../../lib/platform';
 import type { TransferState } from '../../lib/transfer/types';
 import { isHeld, isRunning, useCourierStore } from '../../state/courier-store';

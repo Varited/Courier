@@ -44,20 +44,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function openAuthDialog(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: /^sign in$/i }));
-  return screen.getByRole('dialog');
-}
+const account = () => screen.getByRole('region', { name: 'Account' });
 
 describe('auth UI', () => {
-  it('offers sign-in from the header and stays in preview mode while signed out', () => {
+  it('asks to sign in, and names nobody, while signed out', () => {
     render(<App />);
-    expect(screen.getByText('Preview data')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^sign in$/i })).toBeInTheDocument();
+    expect(within(account()).getByRole('button', { name: /^sign in$/i })).toBeInTheDocument();
     expect(screen.queryByText(/^@/)).not.toBeInTheDocument();
   });
 
-  it('signs in with email and password and switches to live mode', async () => {
+  it('signs in with email and password and shows the account', async () => {
     const user = userEvent.setup();
     fetchMock.mockImplementation((url: string) => {
       const u = String(url);
@@ -76,14 +72,14 @@ describe('auth UI', () => {
     });
 
     render(<App />);
-    const dialog = await openAuthDialog(user);
-    expect(within(dialog).getByRole('heading', { name: /sign in to courier/i })).toBeInTheDocument();
+    const form = account();
+    expect(within(form).getByRole('heading', { name: /sign in to courier/i })).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText('Email'), 'ada@example.com');
-    await user.type(within(dialog).getByLabelText('Password'), 'supersecret1');
-    await user.click(within(dialog).getByRole('button', { name: /^sign in$/i }));
+    await user.type(within(form).getByLabelText('Email'), 'ada@example.com');
+    await user.type(within(form).getByLabelText('Password'), 'supersecret1');
+    await user.click(within(form).getByRole('button', { name: /^sign in$/i }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Account' })).not.toBeInTheDocument());
     expect(getStoredToken()).toBe('jwt.live');
     expect(screen.getByText('@ada')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^sign out$/i })).toBeInTheDocument();
@@ -132,23 +128,23 @@ describe('auth UI', () => {
     });
 
     render(<App />);
-    const dialog = await openAuthDialog(user);
+    const form = account();
 
-    await user.click(within(dialog).getByRole('button', { name: /create an account/i }));
-    expect(within(dialog).getByRole('heading', { name: /create your account/i })).toBeInTheDocument();
+    await user.click(within(form).getByRole('button', { name: /create an account/i }));
+    expect(within(form).getByRole('heading', { name: /create your account/i })).toBeInTheDocument();
 
-    await user.type(within(dialog).getByLabelText('Email'), 'ada@example.com');
-    await user.type(within(dialog).getByLabelText('Username'), 'ada');
-    await user.type(within(dialog).getByLabelText('Password'), 'supersecret1');
-    await user.click(within(dialog).getByRole('button', { name: /^create account$/i }));
+    await user.type(within(form).getByLabelText('Email'), 'ada@example.com');
+    await user.type(within(form).getByLabelText('Username'), 'ada');
+    await user.type(within(form).getByLabelText('Password'), 'supersecret1');
+    await user.click(within(form).getByRole('button', { name: /^create account$/i }));
 
     // Verify step appears with the local dev token prefilled.
     await waitFor(() =>
-      expect(within(dialog).getByLabelText('Verification code')).toHaveValue('devtok123'),
+      expect(within(form).getByLabelText('Verification code')).toHaveValue('devtok123'),
     );
-    await user.click(within(dialog).getByRole('button', { name: /^verify email$/i }));
+    await user.click(within(form).getByRole('button', { name: /^verify email$/i }));
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Account' })).not.toBeInTheDocument());
     expect(screen.getByText('@ada')).toBeInTheDocument();
     expect(getStoredToken()).toBe('jwt.after-verify');
   });

@@ -1,13 +1,15 @@
 import { BorderBeam } from 'border-beam';
-import { motion, useReducedMotion } from 'motion/react';
-import { FolderOpen, PanelsTopLeft, X } from 'lucide-react';
+import { motion, useReducedMotionConfig } from 'motion/react';
+import { FolderOpen, PanelsTopLeft, RotateCw, X } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
-import type { ConnectionPerson } from '../../lib/demo';
+import type { ConnectionPerson } from '../../lib/model';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
-import { isTauriRuntime, openFileLocation, toggleMainWindow } from '../../lib/platform';
+import { isTauriRuntime, liftPill, openFileLocation, toggleMainWindow } from '../../lib/platform';
+import { useShell } from '../../lib/useShell';
 import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
 import { SlidingNumber } from '../effects/sliding-number';
+import { canStand } from './geometry';
 import {
   AirmailProgress,
   Button,
@@ -37,7 +39,7 @@ function PeopleRow({
   asChoice?: boolean;
 }) {
   const { connections } = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   return (
     <div
       role={asChoice ? 'radiogroup' : undefined}
@@ -79,7 +81,53 @@ function PeopleRow({
   );
 }
 
-function ExpandedView() {
+/** Turns the pill on its end and back, or null where it has no room to. */
+export function useTurn(): (() => void) | null {
+  const { uprightPill, setUprightPill, setPillMode } = useCourierStore();
+  const { pill } = useShell();
+  if (pill.style === 'notch') return null;
+  return () => {
+    // A docked pill lies flat whatever was chosen, so turning it means upright.
+    setUprightPill(pill.style === 'taskbar' || !uprightPill);
+    if (pill.style === 'taskbar') void liftPill().catch(() => undefined);
+    setPillMode('idle');
+  };
+}
+
+function TurnButton() {
+  const turn = useTurn();
+  const { uprightPill } = useCourierStore();
+  const { pill } = useShell();
+  if (!turn) return null;
+  const label = uprightPill && canStand(pill.style) ? 'Lay the pill flat' : 'Stand the pill up';
+  return (
+    <Button small className="w-8 px-0" aria-label={label} title={label} onClick={turn}>
+      <RotateCw size={15} />
+    </Button>
+  );
+}
+
+function SignedOutView() {
+  const { setPillMode, setScreen } = useCourierStore();
+  const signIn = () => {
+    setScreen('Home');
+    setPillMode('idle');
+    void toggleMainWindow();
+  };
+  return (
+    <div className="space-y-3">
+      <p className="text-ink-2">Sign in to send files to people you know.</p>
+      <div className="flex gap-2">
+        <Button small kind="primary" className="flex-1" onClick={signIn}>
+          Sign in
+        </Button>
+        <TurnButton />
+      </div>
+    </div>
+  );
+}
+
+function QuickPanel() {
   const store = useCourierStore();
   const recipient = useRef<string | null>(null);
   const picker = useFilePicker((file) => {
@@ -90,7 +138,6 @@ function ExpandedView() {
     recipient.current = username;
     picker.open();
   };
-  const desktop = isTauriRuntime();
 
   return (
     <div className="space-y-3">
@@ -103,42 +150,31 @@ function ExpandedView() {
         <Button small kind="primary" className="flex-1" onClick={() => choose(null)}>
           Choose file
         </Button>
-        {desktop && (
+        {isTauriRuntime() && (
           <Button small className="flex-1" onClick={() => void toggleMainWindow()}>
             <PanelsTopLeft size={15} /> Open Courier
           </Button>
         )}
+        <TurnButton />
       </div>
-      {store.mode === 'demo' && (
-        <div className="flex items-center gap-1 border-t border-line pt-2 text-[13px] text-ink-2">
-          <span className="flex-1">Try</span>
-          <Button
-            small
-            kind="quiet"
-            onClick={() => store.dropFile({ name: 'harbor-notes.pdf', size: 2_480_000 })}
-          >
-            Sample file
-          </Button>
-          <Button small kind="quiet" onClick={store.simulateIncoming}>
-            Sample request
-          </Button>
-          <Button small kind="quiet" onClick={store.simulateFailure}>
-            Failure
-          </Button>
-        </div>
-      )}
       {picker.element}
     </div>
   );
 }
 
+function ExpandedView() {
+  const { authUser } = useCourierStore();
+  return authUser ? <QuickPanel /> : <SignedOutView />;
+}
+
 function DropView() {
+  const { authUser } = useCourierStore();
   return (
     <div className="airmail relative overflow-hidden rounded-[18px] p-1.5">
       <div className="airmail airmail-run" />
       <div className="relative flex flex-col items-center gap-2 rounded-[13px] bg-[#0b1220] py-5 text-[#f4f7fc]">
         <Envelope width={60} open />
-        <p className="font-semibold">Let go to pick who gets it</p>
+        <p className="font-semibold">{authUser ? 'Let go to pick who gets it' : 'Sign in first to send files'}</p>
       </div>
     </div>
   );
@@ -283,7 +319,7 @@ function DeliveredView() {
 
 function NoticeView() {
   const { notice, setPillMode } = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   if (!notice) return null;
   return (
     <div role="alert" className="space-y-3">

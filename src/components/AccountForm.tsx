@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotionConfig } from 'motion/react';
 import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CircleX, LoaderCircle } from 'lucide-react';
 import { play } from '../lib/sound';
@@ -32,17 +32,14 @@ function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
 /** Signing in, creating an account, and confirming the email address. */
 export function AccountForm({
   first = 'signin',
-  action,
   onUsername,
 }: {
   first?: Step;
-  /** Sits beside the heading. */
-  action?: ReactNode;
   /** Hears the username as it is typed. */
   onUsername?: (username: string) => void;
 }) {
   const store = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [step, setStep] = useState<Step>(first);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -137,10 +134,7 @@ export function AccountForm({
 
   return (
     <>
-      <div className={action ? 'flex items-start justify-between gap-4' : 'text-center'}>
-        <h2 className="display text-[26px]">{heading}</h2>
-        {action}
-      </div>
+      <h2 className="display text-center text-[26px]">{heading}</h2>
 
       {info && <p className="mt-3 text-ink-2">{info}</p>}
       {store.authError && (
