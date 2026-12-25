@@ -1,5 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { BinarySource } from './transfer/types';
+import {
+  GITHUB_LATEST_RELEASE_URL,
+  parseGitHubRelease,
+  type GitHubReleaseResponse,
+  type UpdateInfo,
+  type UpdateProgress,
+} from './updater';
 
 export interface AppInfo {
   name: string;
@@ -365,6 +372,47 @@ export async function openFileLocation(path: string): Promise<void> {
 export async function getFileMeta(path: string): Promise<FileMeta | null> {
   if (!isTauriRuntime()) return null;
   return invoke<FileMeta>('get_file_meta', { path });
+}
+
+/**
+ * Checks GitHub Releases for a newer Courier version. Uses the native Rust
+ * updater inside Tauri and falls back to `fetch` in browser preview mode.
+ */
+export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  if (isTauriRuntime()) {
+    return invoke<UpdateInfo | null>('check_for_update');
+  }
+  const info = await getAppInfo();
+  const response = await fetch(GITHUB_LATEST_RELEASE_URL, {
+    headers: { Accept: 'application/vnd.github+json' },
+  });
+  if (!response.ok) {
+    throw new Error(`Update check failed with HTTP ${response.status}.`);
+  }
+  const release = (await response.json()) as GitHubReleaseResponse;
+  return parseGitHubRelease(release, info.version, detectBrowserPlatform());
+}
+
+/**
+ * Downloads, verifies SHA-256, replaces the app directory in place, and
+ * relaunches inside Tauri. In browser mode, opens the release download page.
+ */
+export async function installUpdate(update: UpdateInfo): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('install_update', { update });
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.open(update.releaseUrl, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export async function listenUpdateProgress(
+  onProgress: (progress: UpdateProgress) => void,
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => undefined;
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<UpdateProgress>('update:progress', (event) => onProgress(event.payload));
 }
 
 export function readBrowserDrop(event: { dataTransfer?: DataTransfer | null }): DroppedFile[] {

@@ -8,6 +8,8 @@ export interface Preferences {
   alwaysAnimate: boolean;
   /** The resting pill stands on its end. Never on a taskbar or in a notch. */
   uprightPill: boolean;
+  /** Automatically check for updates and replace the app when idle. */
+  autoUpdate: boolean;
   /** Has seen the welcome, or skipped it. */
   onboarded: boolean;
 }
@@ -20,6 +22,7 @@ const DEFAULTS: Preferences = {
   sounds: true,
   alwaysAnimate: false,
   uprightPill: false,
+  autoUpdate: true,
   onboarded: false,
 };
 
@@ -32,6 +35,7 @@ export function loadPreferences(): Preferences {
       sounds: raw.sounds ?? DEFAULTS.sounds,
       alwaysAnimate: raw.alwaysAnimate ?? DEFAULTS.alwaysAnimate,
       uprightPill: raw.uprightPill ?? DEFAULTS.uprightPill,
+      autoUpdate: raw.autoUpdate ?? DEFAULTS.autoUpdate,
       onboarded: raw.onboarded ?? DEFAULTS.onboarded,
     };
   } catch {

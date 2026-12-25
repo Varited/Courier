@@ -148,6 +148,51 @@ export function SettingsScreen() {
         )}
       </Group>
 
+      <Group title="Updates">
+        <Row
+          label="Auto-update"
+          detail="Check for new releases and replace the app automatically when no transfer is running"
+        >
+          <Switch label="Auto-update" checked={store.autoUpdate} onChange={store.setAutoUpdate} />
+        </Row>
+        <Row
+          label="Courier version"
+          detail={
+            store.updateStatus === 'available' && store.availableUpdate
+              ? `Version ${store.availableUpdate.version} is ready (you have v${store.currentVersion})`
+              : store.updateStatus === 'up-to-date'
+                ? `Courier v${store.currentVersion} is up to date`
+                : store.updateStatus === 'error'
+                  ? store.updateError ?? 'Update check failed.'
+                  : `Installed: v${store.currentVersion}`
+          }
+        >
+          {store.updateStatus === 'available' && store.availableUpdate ? (
+            <Button small kind="primary" onClick={() => void store.installUpdate()}>
+              Update to v{store.availableUpdate.version}
+            </Button>
+          ) : (
+            <Button
+              small
+              disabled={
+                store.updateStatus === 'checking' ||
+                store.updateStatus === 'downloading' ||
+                store.updateStatus === 'installing'
+              }
+              onClick={() => void store.checkForUpdate()}
+            >
+              {store.updateStatus === 'checking'
+                ? 'Checking…'
+                : store.updateStatus === 'downloading'
+                  ? 'Downloading…'
+                  : store.updateStatus === 'installing'
+                    ? 'Installing…'
+                    : 'Check for updates'}
+            </Button>
+          )}
+        </Row>
+      </Group>
+
       <Group title="Welcome">
         <Row label="First-run tour" detail="The opening, the theme, the pill and a practice send">
           <Button small onClick={store.replayWelcome}>
