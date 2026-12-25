@@ -1,10 +1,8 @@
-# Courier
-
-<p align="center">
+<div align="center">
   <img src="./logo.png" alt="Courier" width="96">
-</p>
-
-Courier is a desktop app for sending files to people you know.
+  <h1>Courier</h1> 
+  Courier is a desktop app for sending files to people you know.
+</div>
 
 ## Send a file
 
