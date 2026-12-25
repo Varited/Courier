@@ -1279,11 +1279,13 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
         if let WindowEvent::Moved(position) = event {
             // Ignore our own programmatic moves, taskbar-managed moves, and drags in progress.
             if with_pill(&handle, |state| {
-                let mut ignore = state.suppress_move || state.main_maximized;
                 #[cfg(target_os = "windows")]
-                {
-                    ignore = ignore || state.held || state.info.pill.style == PillStyle::Taskbar;
-                }
+                let ignore = state.suppress_move
+                    || state.main_maximized
+                    || state.held
+                    || state.info.pill.style == PillStyle::Taskbar;
+                #[cfg(not(target_os = "windows"))]
+                let ignore = state.suppress_move || state.main_maximized;
                 ignore
             })
             .unwrap_or(true)

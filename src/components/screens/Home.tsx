@@ -13,7 +13,9 @@ export function HomeScreen() {
   return (
     <div className="flex h-full flex-col">
       <section className="relative min-h-[430px] md:min-h-[340px] flex-1 overflow-hidden" aria-label="Your people">
-        <Sky hurried={store.activeTransfer !== null} />
+        <div className={alone ? undefined : 'opacity-25'}>
+          <Sky hurried={store.activeTransfer !== null} />
+        </div>
         {!alone && <FlightMap />}
         <motion.div
           className="pointer-events-none relative max-w-[17.5rem] p-6 sm:max-w-md sm:p-8"

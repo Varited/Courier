@@ -269,10 +269,10 @@ export function FlightMap() {
           </g>
           <g
             fill="var(--sky-line)"
-            fillOpacity="0.13"
+            fillOpacity="0.24"
             stroke="var(--sky-line)"
-            strokeOpacity="0.34"
-            strokeWidth="1.1"
+            strokeOpacity="0.65"
+            strokeWidth="1.3"
             strokeLinejoin="round"
           >
             {continentPaths.map((d, i) => (
