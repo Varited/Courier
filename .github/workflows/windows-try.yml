@@ -1,0 +1,39 @@
+# Temporary: watches the pill on real Windows.
+name: Try on Windows
+
+on:
+  push:
+    branches: [claude/fervent-mayer-h64qm3]
+    paths: [.github/workflows/windows-try.yml, tools-try/**]
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install v0.2.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.0 --pattern "*setup.exe" --output setup.exe
+          Start-Process ./setup.exe -ArgumentList /S -Wait
+          mkdir "$env:APPDATA/app.courier.desktop" | Out-Null
+          mkdir probe | Out-Null; cd probe; npm init -y | Out-Null; npm i playwright-core | Out-Null
+      - name: Probe
+        shell: pwsh
+        run: |
+          cp tools-try/probe.cjs probe/
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          Start-Process "$env:LOCALAPPDATA/Courier/courier.exe"
+          node probe/probe.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          retention-days: 3
