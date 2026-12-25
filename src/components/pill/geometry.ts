@@ -22,8 +22,14 @@ type Pill = Pick<ShellInfo['pill'], 'style' | 'dockHeight' | 'anchor'>;
 const dockGap = (dockHeight: number) => (dockHeight - dockBar(dockHeight)) / 2;
 const dockBar = (dockHeight: number) => Math.min(40, Math.max(28, dockHeight - 12));
 
+/** Styles that leave the pill free to stand upright. */
+export const canStand = (style: ShellInfo['pill']['style']) => style === 'floating' || style === 'glass';
+
 /** One curve for the web shape and the native glass, so they move as one. */
 export const MORPH = { ease: [0.32, 0.72, 0, 1] as const, durationMs: 420 };
+
+/** Where the system asks for less motion: the same change, quick and without a bounce. */
+export const CALM_MS = 220;
 
 const OPEN_WIDTH: Record<Exclude<PillMode, 'idle'>, number> = {
   expanded: 384,
@@ -40,6 +46,7 @@ export function pillShape(
   pill: Pick<ShellInfo['pill'], 'style' | 'notchWidth' | 'notchHeight' | 'dockHeight'>,
   contentHeight: number,
   busy: boolean,
+  upright = false,
 ): PillShape {
   const notched = pill.style === 'notch';
   const docked = pill.style === 'taskbar';
@@ -51,6 +58,7 @@ export function pillShape(
       return { width: pill.notchWidth + (busy ? 152 : 112), height: bar, radius: 11, bar };
     }
     if (docked) return { width: busy ? 142 : 112, height: bar, radius: bar / 2, bar };
+    if (upright && canStand(pill.style)) return { width: bar, height: 148, radius: bar / 2, bar: 148 };
     return { width: busy ? 216 : 164, height: bar, radius: bar / 2, bar };
   }
 

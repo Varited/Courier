@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotionConfig } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { cn } from '../../lib/cn';
@@ -50,7 +50,7 @@ function Continue({ onNext }: { onNext: () => void }) {
 
 export function AccountStep({ onNext, onVerdict }: StepProps) {
   const store = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [username, setUsername] = useState('');
   const [alreadyIn] = useState(store.authUser !== null);
   const signedIn = store.authUser !== null;
@@ -236,7 +236,7 @@ export function PillStep({ onNext, onBack }: StepProps) {
 /* ---------- One for practice ---------- */
 
 export function PracticeStep({ onNext, onBack, onVerdict }: StepProps) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [state, setState] = useState<'ready' | 'missed' | 'sent'>('ready');
   const [flight, setFlight] = useState({ x: 0, y: 0 });
   const envelope = useRef<HTMLButtonElement>(null);

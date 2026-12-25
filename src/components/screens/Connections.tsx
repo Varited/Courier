@@ -73,7 +73,7 @@ export function ConnectionsScreen() {
           <input
             value={store.usernameQuery}
             onChange={(event) => store.setUsernameQuery(event.target.value)}
-            placeholder="maya.chen"
+            placeholder="username"
             aria-label="Username"
             autoCapitalize="none"
             autoCorrect="off"

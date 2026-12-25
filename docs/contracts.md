@@ -16,6 +16,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | `close_welcome` | — | `void`. Ends the first run and shows the main window | Member 1 |
 | `pill_spot` | — | `{ x: number; y: number }`: middle of the resting pill, in the `welcome` window's logical pixels | Member 1 |
 | `drag_pill` | — | `void`. Starts an OS drag of the pill window | Member 1 |
+| `lift_pill` | — | `void`. Takes the pill off the Windows taskbar and leaves it just above; otherwise does nothing | Member 1 |
 | `get_pill_position` | — | `{ x: number; y: number } \| null` | Member 1 |
 | `set_pill_position` | `{ x: number; y: number }` | `{ x: number; y: number }` | Member 1 |
 | `resize_pill` | `{ width: number; height: number }` in logical pixels | `void` — grows away from the screen edge it is near, and closes back to the same spot | Member 1 |
@@ -42,6 +43,8 @@ Agreed interfaces across all 4 team members. Update this file before changing an
   };
 }
 ```
+
+On Windows the pill starts on the taskbar. Dragged off it, the pill stays where it was let go and becomes `floating`; dropped on the taskbar, it docks again. Both survive a restart. The shell takes a pill window at most 100 logical pixels thick one way or the other for a resting pill, so it may lie flat or stand upright.
 
 Events:
 - `shell:changed` → `ShellInfo`, when the pill moves or the screens change.

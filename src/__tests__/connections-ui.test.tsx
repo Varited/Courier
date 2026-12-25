@@ -202,7 +202,7 @@ describe('connection management UI', () => {
     await openConnectionsScreen(user);
     await screen.findByText('ada');
 
-    await user.type(screen.getByPlaceholderText('maya.chen'), 'carol');
+    await user.type(screen.getByPlaceholderText('username'), 'carol');
     await user.click(screen.getByRole('button', { name: 'Find' }));
 
     expect(await screen.findByText(/Found exact match: carol/)).toBeInTheDocument();

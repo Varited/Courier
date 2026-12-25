@@ -83,11 +83,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const SENT = {
+  transferId: 't1',
+  fileName: 'plan.pdf',
+  fileSize: 1000,
+  state: 'pending',
+  route: 'direct',
+  bytesTransferred: 0,
+};
+
 describe('sending', () => {
+  beforeEach(() => {
+    signIn();
+    live.initiateTransfer.mockResolvedValue(SENT);
+  });
+
   it('sends a file dropped on a person straight to them', async () => {
     render(<App />);
-    drop(screen.getByRole('button', { name: /^jules\.okonkwo, online/ }), [new File(['x'], 'plan.pdf')]);
-    expect(await within(pill()).findByText('To jules.okonkwo')).toBeInTheDocument();
+    drop(await screen.findByRole('button', { name: /^ada, / }), [new File(['x'], 'plan.pdf')]);
+    expect(await within(pill()).findByText('To ada')).toBeInTheDocument();
     expect(within(pill()).getByRole('progressbar', { name: /plan\.pdf/ })).toBeInTheDocument();
     expect(screen.getByTestId('flight')).toBeInTheDocument();
   });
@@ -104,24 +118,38 @@ describe('sending', () => {
   it('keeps a transfer going when the pill is closed', async () => {
     const user = userEvent.setup();
     render(<App />);
-    drop(screen.getByRole('button', { name: /^jules\.okonkwo, online/ }), [new File(['x'], 'plan.pdf')]);
-    await within(pill()).findByText('To jules.okonkwo');
+    drop(await screen.findByRole('button', { name: /^ada, / }), [new File(['x'], 'plan.pdf')]);
+    await within(pill()).findByText('To ada');
     await togglePill(user);
     expect(pill()).toHaveAttribute('data-open', 'false');
     expect(await within(pill()).findByText(/^\d+%$/)).toBeInTheDocument();
+    expect(live.cancelTransfer).not.toHaveBeenCalled();
     await togglePill(user);
     expect(await within(pill()).findByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 });
 
-describe('signed in', () => {
-  it('never shows preview people or files', () => {
-    signIn();
+describe('standing the pill up', () => {
+  it('turns with a right click or its button, and remembers', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<App />);
+    expect(pill()).toHaveAttribute('data-upright', 'false');
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: /Toggle Courier pill/ }) });
+    expect(pill()).toHaveAttribute('data-upright', 'true');
+    unmount();
     render(<App />);
-    expect(screen.queryByText('studio-stills.zip')).not.toBeInTheDocument();
-    expect(screen.queryByText('maya.chen')).not.toBeInTheDocument();
-  });
+    expect(pill()).toHaveAttribute('data-upright', 'true');
 
+    await togglePill(user);
+    // What it opens into is read, so that is never on its side.
+    expect(pill()).toHaveAttribute('data-upright', 'false');
+    await user.click(await within(pill()).findByRole('button', { name: 'Lay the pill flat' }));
+    expect(pill()).toHaveAttribute('data-open', 'false');
+    expect(pill()).toHaveAttribute('data-upright', 'false');
+  });
+});
+
+describe('signed in', () => {
   it('says so when a send fails, instead of pretending', async () => {
     signIn();
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -174,18 +202,33 @@ describe('preferences', () => {
   });
 });
 
+describe('verdicts', () => {
+  const arrive = () => emit('incoming', { transferId: 'in1', fromUser: 'usr_ada', fileName: 'gift.zip', fileSize: 10, route: 'direct' });
+
+  it('turns the pill red with the reason when a transfer breaks off, and green when one arrives', async () => {
+    signIn();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole('button', { name: /^ada, / });
+    arrive();
+    await user.click(await within(pill()).findByRole('button', { name: 'Accept' }));
+    expect(pill()).not.toHaveAttribute('data-verdict');
+    emit('state', { transferId: 'in1', state: 'failed', error: 'The connection dropped.' });
+    expect(pill()).toHaveAttribute('data-verdict', 'bad');
+    expect(within(pill()).getByRole('alert')).toHaveTextContent('Transfer stopped');
+
+    arrive();
+    await user.click(await within(pill()).findByRole('button', { name: 'Accept' }));
+    emit('state', { transferId: 'in1', state: 'completed' });
+    expect(pill()).toHaveAttribute('data-verdict', 'good');
+  });
+});
+
 describe('routes', () => {
   /** Ada is sent a file, and `events` is what the controller then says. */
   async function sendToAda() {
     signIn();
-    live.initiateTransfer.mockResolvedValue({
-      transferId: 't1',
-      fileName: 'plan.pdf',
-      fileSize: 1000,
-      state: 'pending',
-      route: 'direct',
-      bytesTransferred: 0,
-    });
+    live.initiateTransfer.mockResolvedValue(SENT);
     render(<App />);
     drop(await screen.findByRole('button', { name: /^ada, / }), [new File(['x'], 'plan.pdf')]);
     await within(pill()).findByText('Waiting for ada to accept');

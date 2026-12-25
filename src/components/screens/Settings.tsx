@@ -111,6 +111,14 @@ export function SettingsScreen() {
             ))}
           </div>
         </Row>
+        <Row label="Always animate" detail="Play every animation, even if this computer has them turned off">
+          <Switch label="Always animate" checked={store.alwaysAnimate} onChange={store.setAlwaysAnimate} />
+        </Row>
+        {shell.pill.style !== 'notch' && (
+          <Row label="Upright pill" detail="Stands on its end, anywhere but on the taskbar">
+            <Switch label="Upright pill" checked={store.uprightPill} onChange={store.setUprightPill} />
+          </Row>
+        )}
       </Group>
 
       <Group title={platformDeviceLabel(shell.os)}>

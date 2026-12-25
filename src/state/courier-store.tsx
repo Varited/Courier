@@ -9,14 +9,11 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  DEMO_CONNECTIONS,
-  DEMO_INBOX,
-  DEMO_TRANSFERS,
   type ConnectionPerson,
   type InboxItem,
   type SelectedFile,
   type TransferItem,
-} from '../lib/demo';
+} from '../lib/model';
 import {
   api,
   ApiError,
@@ -42,7 +39,6 @@ import {
 import { formatBytes } from '../lib/format';
 import { play, setSoundEnabled } from '../lib/sound';
 import { loadPreferences, savePreferences, type ThemePreference } from '../lib/prefs';
-import { canTransition } from '../lib/transfer/stateMachine';
 import {
   createLiveTransferController,
   type LiveTransferHandle,
@@ -79,13 +75,8 @@ export interface Verdict {
 /** How long a verdict colours the window, in milliseconds. */
 const VERDICT_MS = 5200;
 
-const HOLD_MS = 7 * 86_400_000;
-
 /** What the pill must not be pulled away from by news of an older file. */
 const BUSY_MODES: PillMode[] = ['compose', 'transferring', 'incoming'];
-
-/** `'demo'` = preview data, `'live'` = signed in against the real backend. */
-export type StoreMode = 'demo' | 'live';
 
 export type LookupState = 'idle' | 'searching' | 'found' | 'notfound' | 'error';
 
@@ -131,11 +122,14 @@ interface CourierStoreValue {
   takeBack: (item: TransferItem) => void;
   acceptIncoming: (item?: InboxItem) => void;
   declineIncoming: (item?: InboxItem) => void;
-  simulateIncoming: () => void;
-  simulateFailure: () => void;
   verdict: Verdict | null;
   soundsEnabled: boolean;
   setSoundsEnabled: (enabled: boolean) => void;
+  alwaysAnimate: boolean;
+  setAlwaysAnimate: (enabled: boolean) => void;
+  uprightPill: boolean;
+  /** Stands the resting pill on its end, or lays it flat again. */
+  setUprightPill: (upright: boolean) => void;
 
   /** Never been welcomed on this computer, so nothing else should show yet. */
   isNew: boolean;
@@ -145,12 +139,9 @@ interface CourierStoreValue {
   replayWelcome: () => void;
 
   // Auth (gap item 3)
-  mode: StoreMode;
   authUser: ApiUser | null;
   authBusy: boolean;
   authError: string | null;
-  showAuth: boolean;
-  setShowAuth: (open: boolean) => void;
   signIn: (email: string, password: string) => Promise<boolean>;
   signUp: (
     email: string,
@@ -182,7 +173,6 @@ function applyResolvedTheme(theme: ThemePreference) {
   document.documentElement.classList.toggle('theme-dark', resolved === 'dark');
 }
 
-/** Preview data is for signed-out visitors only. */
 function hasSession(): boolean {
   return getStoredToken() !== null && getStoredUser() !== null;
 }
@@ -211,14 +201,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
   const [recipient, setRecipient] = useState<string | null>(null);
-  const [connections, setConnections] = useState<ConnectionPerson[]>(() => (hasSession() ? [] : DEMO_CONNECTIONS));
-  const [inbox, setInbox] = useState<InboxItem[]>(() => (hasSession() ? [] : DEMO_INBOX));
-  const [transfers, setTransfers] = useState<TransferItem[]>(() => (hasSession() ? [] : DEMO_TRANSFERS));
+  const [connections, setConnections] = useState<ConnectionPerson[]>([]);
+  const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [transfers, setTransfers] = useState<TransferItem[]>([]);
   const [incoming, setIncoming] = useState<InboxItem | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [settledId, setSettledId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState(loadPreferences);
-  const { theme, notifications: notificationsEnabled, sounds: soundsEnabled } = prefs;
+  const { theme, notifications: notificationsEnabled, sounds: soundsEnabled, alwaysAnimate, uprightPill } = prefs;
   useEffect(() => {
     setSoundEnabled(soundsEnabled);
   }, [soundsEnabled]);
@@ -231,7 +221,6 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const notificationsRef = useRef(notificationsEnabled);
   notificationsRef.current = notificationsEnabled;
   const [usernameQuery, setUsernameQuery] = useState('');
-  const timerRef = useRef<number | null>(null);
   const liveRef = useRef<LiveTransferHandle | null>(null);
 
   // Auth state (restored from localStorage on boot).
@@ -243,7 +232,6 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   });
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [showAuth, setShowAuthState] = useState(false);
 
   // Connection management state.
   const [pendingRequests, setPendingRequests] = useState<PendingRequest[]>([]);
@@ -251,7 +239,6 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [foundUser, setFoundUser] = useState<LookupUser | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
 
-  const isLive = authUser !== null;
   const connectionsRef = useRef<ConnectionPerson[]>(connections);
 
   useEffect(() => {
@@ -336,7 +323,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   }, [incoming]);
 
   // ---------------------------------------------------------------------
-  // Live mode: connect the real transfer controller + signaling, load the
+  // Signed in: connect the real transfer controller + signaling, load the
   // user's connections, and stream presence updates. Re-runs on sign-in/out.
   // ---------------------------------------------------------------------
   useEffect(() => {
@@ -581,6 +568,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     [updatePrefs],
   );
 
+  const setAlwaysAnimate = useCallback((enabled: boolean) => updatePrefs({ alwaysAnimate: enabled }), [updatePrefs]);
+
+  const setUprightPill = useCallback((upright: boolean) => updatePrefs({ uprightPill: upright }), [updatePrefs]);
+
   const finishWelcome = useCallback(() => {
     setWelcoming(false);
     updatePrefs({ onboarded: true });
@@ -604,74 +595,20 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     return () => media?.removeEventListener?.('change', onChange);
   }, [theme]);
 
-  const stopTicker = useCallback(() => {
-    if (timerRef.current != null) {
-      window.clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => stopTicker, [stopTicker]);
-
-  /** Preview data only: moves a transfer along so the UI can be seen working. */
-  const runDemoTransfer = useCallback(
-    (id: string, dropsAt = 2) => {
-      stopTicker();
-      let elapsed = 0;
-      const step = 80;
-      const duration = 5200;
-      timerRef.current = window.setInterval(() => {
-        elapsed += step;
-        const fraction = Math.min(1, elapsed / duration);
-        // Ease in and out a little, so the speed readout changes like a real one.
-        const eased = fraction + Math.sin(fraction * Math.PI * 2) * -0.05;
-        const done = fraction >= 1;
-        if (eased >= dropsAt) {
-          stopTicker();
-          setTransfers((current) =>
-            current.map((item) => (item.id === id ? { ...item, state: 'failed', speedBps: 0 } : item)),
-          );
-          setSelectedFile(null);
-          setRecipient(null);
-          showNotice('Transfer stopped', 'The connection dropped. Send the file again.', id);
-          return;
-        }
-        setTransfers((current) =>
-          current.map((item) => {
-            if (item.id !== id) return item;
-            const bytes = done ? item.fileSize : item.fileSize * eased;
-            const speed = ((bytes - item.bytesTransferred) * 1000) / step;
-            return {
-              ...item,
-              bytesTransferred: bytes,
-              state: done ? 'completed' : 'transferring',
-              speedBps: done ? 0 : speed,
-              etaSeconds: done ? 0 : (duration - elapsed) / 1000,
-            };
-          }),
-        );
-        if (done) {
-          stopTicker();
-          setRecipient(null);
-          const held = transfersRef.current.find((item) => item.id === id);
-          if (held?.route === 'offline' && held.direction === 'outgoing') {
-            setSelectedFile(null);
-            showHeld(id, Date.now() + HOLD_MS);
-          } else {
-            showDelivered(id);
-          }
-        }
-      }, step);
+  const dropFile = useCallback(
+    (file: SelectedFile) => {
+      setDragActive(false);
+      if (!authUser) {
+        // Nobody to send it to yet. Open, the pill asks them to sign in.
+        setPillMode('expanded');
+        return;
+      }
+      setSelectedFile(file);
+      setRecipient(null);
+      setPillMode('compose');
     },
-    [showDelivered, showHeld, showNotice, stopTicker],
+    [authUser],
   );
-
-  const dropFile = useCallback((file: SelectedFile) => {
-    setSelectedFile(file);
-    setRecipient(null);
-    setDragActive(false);
-    setPillMode('compose');
-  }, []);
 
   const clearFile = useCallback(() => {
     setSelectedFile(null);
@@ -679,85 +616,57 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     setPillMode(incoming ? 'incoming' : 'idle');
   }, [incoming]);
 
-  // ---------------------------------------------------------------------
-  // Sending. Live mode hands the real File to the WebRTC controller;
-  // demo mode (preview data / sample file) keeps the simulated ticker.
-  // ---------------------------------------------------------------------
   const sendTo = useCallback((selected: SelectedFile, username: string) => {
     const person = connections.find((entry) => entry.username === username);
     const controller = liveRef.current?.controller;
     setDragActive(false);
     play('send');
 
-    if (authUser) {
-      // Signed in: only real bytes over a real connection. Never simulate here.
-      const file = selected.file;
-      if (!controller || !person || !file) {
-        showNotice('Not sent', 'Courier could not read that file. Drop it again or choose it from disk.');
-        return;
-      }
-      const source: BinarySource = {
-        name: file.name,
-        size: file.size,
-        type: file.type,
-        slice: (start, end) => file.slice(start, end),
-      };
-      void controller
-        .initiateTransfer({ toUserId: person.id, file: source })
-        .then((snap) => {
-          setTransfers((current) => [
-            {
-              id: snap.transferId,
-              peer: username,
-              fileName: snap.fileName,
-              fileSize: snap.fileSize,
-              direction: 'outgoing',
-              state: snap.state,
-              route: snap.route,
-              bytesTransferred: snap.bytesTransferred,
-            },
-            ...current,
-          ]);
-          setPillMode('transferring');
-          setSelectedFile(null);
-          setRecipient(null);
-        })
-        .catch((err) => {
-          console.warn('[courier] failed to start transfer:', err);
-          showNotice('Not sent', errorMessage(err, 'Courier could not reach the server.'));
-        });
+    const file = selected.file;
+    if (!controller || !person || !file) {
+      showNotice('Not sent', 'Courier could not read that file. Drop it again or choose it from disk.');
       return;
     }
-
-    if (!canTransition('pending', 'accepted')) return;
-
-    const transfer: TransferItem = {
-      id: `tx-${Date.now()}`,
-      peer: username,
-      fileName: selected.name,
-      fileSize: selected.size || 4_200_000,
-      direction: 'outgoing',
-      state: 'accepted',
-      route: person?.online ? 'direct' : 'offline',
-      bytesTransferred: 0,
-      path: selected.path,
+    const source: BinarySource = {
+      name: file.name,
+      size: file.size,
+      type: file.type,
+      slice: (start, end) => file.slice(start, end),
     };
-
-    setSelectedFile(selected);
-    setTransfers((current) => [transfer, ...current]);
-    setPillMode('transferring');
-    runDemoTransfer(transfer.id);
-  }, [authUser, connections, runDemoTransfer, showNotice]);
+    void controller
+      .initiateTransfer({ toUserId: person.id, file: source })
+      .then((snap) => {
+        setTransfers((current) => [
+          {
+            id: snap.transferId,
+            peer: username,
+            fileName: snap.fileName,
+            fileSize: snap.fileSize,
+            direction: 'outgoing',
+            state: snap.state,
+            route: snap.route,
+            bytesTransferred: snap.bytesTransferred,
+          },
+          ...current,
+        ]);
+        setPillMode('transferring');
+        setSelectedFile(null);
+        setRecipient(null);
+      })
+      .catch((err) => {
+        console.warn('[courier] failed to start transfer:', err);
+        showNotice('Not sent', errorMessage(err, 'Courier could not reach the server.'));
+      });
+  }, [connections, showNotice]);
 
   const startSend = useCallback(() => {
     if (selectedFile && recipient) sendTo(selectedFile, recipient);
   }, [recipient, selectedFile, sendTo]);
 
   const cancelTransfer = useCallback(() => {
-    stopTicker();
     const active = transfers.find(isRunning);
-    if (authUser && liveRef.current && active) {
-      void liveRef.current.controller.cancelTransfer(active.id).catch(() => undefined);
+    if (active) {
+      void liveRef.current?.controller.cancelTransfer(active.id).catch(() => undefined);
     }
     setTransfers((current) =>
       current.map((item) =>
@@ -769,66 +678,41 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     setSelectedFile(null);
     setRecipient(null);
     setPillMode(incoming ? 'incoming' : 'idle');
-  }, [authUser, incoming, stopTicker, transfers]);
+  }, [incoming, transfers]);
 
-  const takeBack = useCallback(
-    (item: TransferItem) => {
-      if (authUser) void liveRef.current?.controller.cancelTransfer(item.id).catch(() => undefined);
-      setTransfers((current) =>
-        current.map((entry) => (entry.id === item.id ? { ...entry, state: 'cancelled' } : entry)),
-      );
-    },
-    [authUser],
-  );
+  const takeBack = useCallback((item: TransferItem) => {
+    void liveRef.current?.controller.cancelTransfer(item.id).catch(() => undefined);
+    setTransfers((current) =>
+      current.map((entry) => (entry.id === item.id ? { ...entry, state: 'cancelled' } : entry)),
+    );
+  }, []);
 
-  // ---------------------------------------------------------------------
-  // Incoming files. Live inbox entries are real controller sessions;
-  // demo entries use the simulated ticker.
-  // ---------------------------------------------------------------------
   const acceptIncoming = useCallback(
     (item?: InboxItem) => {
       const accepted = item ?? incoming;
-      if (!accepted) return;
+      const controller = liveRef.current?.controller;
+      if (!accepted || !controller) return;
       setInbox((current) => current.filter((entry) => entry.id !== accepted.id));
       setIncoming((current) => (current?.id === accepted.id ? null : current));
-
-      const controller = liveRef.current?.controller;
-      if (authUser && controller) {
-        void controller.acceptTransfer(accepted.id).catch((err) => {
-          console.warn('[courier] failed to accept transfer:', err);
-        });
-        setTransfers((current) => [
-          {
-            id: accepted.id,
-            peer: accepted.from,
-            fileName: accepted.fileName,
-            fileSize: accepted.fileSize,
-            direction: 'incoming',
-            state: 'accepted',
-            route: accepted.route,
-            bytesTransferred: 0,
-          },
-          ...current.filter((entry) => entry.id !== accepted.id),
-        ]);
-        setPillMode('transferring');
-        return;
-      }
-
-      const transfer: TransferItem = {
-        id: `rx-${accepted.id}`,
-        peer: accepted.from,
-        fileName: accepted.fileName,
-        fileSize: accepted.fileSize,
-        direction: 'incoming',
-        state: 'transferring',
-        route: accepted.route,
-        bytesTransferred: 0,
-      };
-      setTransfers((current) => [transfer, ...current]);
+      void controller.acceptTransfer(accepted.id).catch((err) => {
+        console.warn('[courier] failed to accept transfer:', err);
+      });
+      setTransfers((current) => [
+        {
+          id: accepted.id,
+          peer: accepted.from,
+          fileName: accepted.fileName,
+          fileSize: accepted.fileSize,
+          direction: 'incoming',
+          state: 'accepted',
+          route: accepted.route,
+          bytesTransferred: 0,
+        },
+        ...current.filter((entry) => entry.id !== accepted.id),
+      ]);
       setPillMode('transferring');
-      runDemoTransfer(transfer.id);
     },
-    [authUser, incoming, runDemoTransfer],
+    [incoming],
   );
 
   const declineIncoming = useCallback(
@@ -837,49 +721,27 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       if (!declined) return;
       setInbox((current) => current.filter((entry) => entry.id !== declined.id));
       setIncoming((current) => (current?.id === declined.id ? null : current));
-      const controller = liveRef.current?.controller;
-      if (authUser && controller) {
-        void controller.declineTransfer(declined.id).catch(() => undefined);
-      }
+      void liveRef.current?.controller.declineTransfer(declined.id).catch(() => undefined);
       setPillMode('idle');
     },
-    [authUser, incoming],
+    [incoming],
   );
 
-  const simulateIncoming = useCallback(() => {
-    const next: InboxItem = {
-      id: `in-${Date.now()}`,
-      from: 'maya.chen',
-      fileName: 'pitch-deck.key',
-      fileSize: 12_800_000,
-      route: 'direct',
-      waiting: false,
-    };
-    setIncoming(next);
-    setInbox((current) => [next, ...current]);
-    setPillMode('incoming');
-    play('incoming');
+  /** One account's people and files never carry over to the next. */
+  const forgetAccount = useCallback(() => {
+    setConnections([]);
+    setInbox([]);
+    setTransfers([]);
+    setIncoming(null);
+    setPendingRequests([]);
+    setLookupState('idle');
+    setFoundUser(null);
+    setLookupError(null);
+    setUsernameQuery('');
+    setSelectedFile(null);
+    setRecipient(null);
+    setPillMode('idle');
   }, []);
-
-  /** Preview data only: a send that breaks off part of the way. */
-  const simulateFailure = useCallback(() => {
-    const person = connections.find((entry) => entry.online);
-    if (!person) return;
-    const transfer: TransferItem = {
-      id: `tx-${Date.now()}`,
-      peer: person.username,
-      fileName: 'long-video.mov',
-      fileSize: 420_000_000,
-      direction: 'outgoing',
-      state: 'accepted',
-      route: 'direct',
-      bytesTransferred: 0,
-    };
-    setTransfers((current) => [transfer, ...current]);
-    setPillMode('transferring');
-    play('send');
-    runDemoTransfer(transfer.id, 0.42);
-  }, [connections, runDemoTransfer]);
 
   // The pill and the main window are separate webviews with their own store.
   // Preferences and the session live in shared storage, so re-read on a nudge.
@@ -891,11 +753,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       const user = getStoredToken() ? getStoredUser() : null;
       if (user?.id === authUser?.id) return;
       setAuthUser(user);
-      setConnections(user ? [] : DEMO_CONNECTIONS);
-      setInbox(user ? [] : DEMO_INBOX);
-      setTransfers(user ? [] : DEMO_TRANSFERS);
-      setIncoming(null);
-      setPillMode('idle');
+      forgetAccount();
     }).then((stop) => {
       if (active) unlisten = stop;
       else stop();
@@ -904,16 +762,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       active = false;
       unlisten?.();
     };
-  }, [authUser?.id]);
+  }, [authUser?.id, forgetAccount]);
 
   // ---------------------------------------------------------------------
   // Auth actions
   // ---------------------------------------------------------------------
-  const setShowAuth = useCallback((open: boolean) => {
-    setShowAuthState(open);
-    if (!open) setAuthError(null);
-  }, []);
-
   const deviceName = useCallback(async () => {
     try {
       return platformDeviceLabel(await getHostPlatform());
@@ -922,29 +775,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const resetLiveSearchState = useCallback(() => {
-    setPendingRequests([]);
-    setLookupState('idle');
-    setFoundUser(null);
-    setLookupError(null);
-    setUsernameQuery('');
-  }, []);
-
   const signIn = useCallback(
     async (email: string, password: string): Promise<boolean> => {
       setAuthBusy(true);
       setAuthError(null);
       try {
         const session = await api.login({ email, password, device_name: await deviceName() });
-        // Drop preview data; the live effect reloads real connections.
+        forgetAccount();
         setAuthUser(session.user);
-        setConnections([]);
-        setInbox([]);
-        setTransfers([]);
-        setIncoming(null);
-        resetLiveSearchState();
-        setShowAuthState(false);
-        setPillMode('idle');
         void broadcastSync();
         return true;
       } catch (err) {
@@ -954,7 +792,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         setAuthBusy(false);
       }
     },
-    [deviceName, resetLiveSearchState],
+    [deviceName, forgetAccount],
   );
 
   const signUp = useCallback(
@@ -999,18 +837,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     await api.logout().catch(() => undefined);
     setAuthUser(null);
-    setShowAuthState(false);
-    // Restore preview data for the signed-out experience.
-    setConnections(DEMO_CONNECTIONS);
-    setInbox(DEMO_INBOX);
-    setTransfers(DEMO_TRANSFERS);
-    setIncoming(null);
-    resetLiveSearchState();
-    setSelectedFile(null);
-    setRecipient(null);
-    setPillMode('idle');
+    setAuthError(null);
+    setScreen('Home');
+    forgetAccount();
     void broadcastSync();
-  }, [resetLiveSearchState]);
+  }, [forgetAccount]);
 
   // ---------------------------------------------------------------------
   // Connection management (server-side enforced; see docs/contracts.md)
@@ -1020,15 +851,6 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     if (!query) {
       setLookupState('idle');
       setFoundUser(null);
-      setLookupError(null);
-      return;
-    }
-
-    if (!authUser) {
-      // Demo mode: exact match against preview data only.
-      const match = DEMO_CONNECTIONS.find((person) => person.username === query);
-      setFoundUser(match ? { id: match.id, username: match.username } : null);
-      setLookupState(match ? 'found' : 'notfound');
       setLookupError(null);
       return;
     }
@@ -1048,7 +870,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         setLookupError(errorMessage(err, 'Lookup failed'));
       }
     }
-  }, [authUser, usernameQuery]);
+  }, [usernameQuery]);
 
   const sendConnectionRequest = useCallback(
     async (username: string): Promise<string | null> => {
@@ -1105,10 +927,6 @@ export function CourierProvider({ children }: { children: ReactNode }) {
 
   const removeConnection = useCallback(
     async (person: ConnectionPerson): Promise<string | null> => {
-      if (!authUser) {
-        setConnections((current) => current.filter((entry) => entry.id !== person.id));
-        return null;
-      }
       if (!person.connectionId) return 'Connection id missing';
       try {
         await api.removeConnection(person.connectionId);
@@ -1118,15 +936,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         return errorMessage(err, 'Could not remove connection');
       }
     },
-    [authUser],
+    [],
   );
 
   const blockConnection = useCallback(
     async (person: ConnectionPerson): Promise<string | null> => {
-      if (!authUser) {
-        setConnections((current) => current.filter((entry) => entry.id !== person.id));
-        return null;
-      }
       if (!person.connectionId) return 'Connection id missing';
       try {
         await api.blockConnection(person.connectionId);
@@ -1137,7 +951,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         return errorMessage(err, 'Could not block connection');
       }
     },
-    [authUser],
+    [],
   );
 
   const value = useMemo<CourierStoreValue>(
@@ -1172,21 +986,20 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       takeBack,
       acceptIncoming,
       declineIncoming,
-      simulateIncoming,
-      simulateFailure,
       verdict,
       soundsEnabled,
       setSoundsEnabled,
+      alwaysAnimate,
+      setAlwaysAnimate,
+      uprightPill,
+      setUprightPill,
       isNew,
       welcoming,
       finishWelcome,
       replayWelcome,
-      mode: isLive ? 'live' : 'demo',
       authUser,
       authBusy,
       authError,
-      showAuth,
-      setShowAuth,
       signIn,
       signUp,
       verifyEmail,
@@ -1227,21 +1040,20 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       takeBack,
       acceptIncoming,
       declineIncoming,
-      simulateIncoming,
-      simulateFailure,
       verdict,
       soundsEnabled,
       setSoundsEnabled,
+      alwaysAnimate,
+      setAlwaysAnimate,
+      uprightPill,
+      setUprightPill,
       isNew,
       welcoming,
       finishWelcome,
       replayWelcome,
-      isLive,
       authUser,
       authBusy,
       authError,
-      showAuth,
-      setShowAuth,
       signIn,
       signUp,
       verifyEmail,

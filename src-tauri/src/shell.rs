@@ -124,6 +124,18 @@ impl Dock {
         })
     }
 
+    /// Whether a pill let go here belongs on the bar: its middle is on it, or
+    /// within half a bar of it.
+    pub fn catches(&self, rest: Rect) -> bool {
+        let reach = self.bar.height / 2.0;
+        Rect {
+            y: self.bar.y - reach,
+            height: self.bar.height + reach * 2.0,
+            ..self.bar
+        }
+        .contains(rest.x + rest.width / 2.0, rest.y + rest.height / 2.0)
+    }
+
     /// Where a pill window of this size rests. `right` is where the user left
     /// its right edge; without one it sits beside the tray.
     pub fn place(&self, width: f64, height: f64, right: Option<f64>) -> Rect {
@@ -187,6 +199,16 @@ pub fn resized(from: Rect, width: f64, height: f64, anchor: Anchor, side: Side) 
     Rect {
         x,
         y,
+        width,
+        height,
+    }
+}
+
+/// The same middle, another size.
+pub fn recentred(from: Rect, width: f64, height: f64) -> Rect {
+    Rect {
+        x: (from.x + (from.width - width) / 2.0).round(),
+        y: (from.y + (from.height - height) / 2.0).round(),
         width,
         height,
     }
@@ -303,6 +325,30 @@ mod tests {
         assert_eq!(dock.place(128.0, 48.0, Some(600.0)).x, 472.0);
         assert_eq!(dock.place(128.0, 48.0, Some(1900.0)).x, 1572.0);
         assert_eq!(dock.place(128.0, 48.0, Some(-50.0)).x, 0.0);
+    }
+
+    #[test]
+    fn a_pill_dropped_near_the_taskbar_docks_and_anywhere_else_stays() {
+        let dock = Dock::new(TASKBAR, Some(TRAY), (1920.0, 1080.0)).unwrap();
+        let dropped = |x, y| Rect {
+            x,
+            y,
+            width: 128.0,
+            height: 48.0,
+        };
+        assert!(dock.catches(dropped(400.0, 1032.0)));
+        assert!(dock.catches(dropped(400.0, 1000.0)));
+        assert!(!dock.catches(dropped(400.0, 960.0)));
+        assert!(!dock.catches(dropped(400.0, 300.0)));
+        // Below the bar of another screen is not on this one.
+        assert!(!dock.catches(dropped(2500.0, 1032.0)));
+    }
+
+    #[test]
+    fn leaving_the_taskbar_keeps_the_pill_under_the_pointer() {
+        let free = recentred(idle(400.0, 300.0), 128.0, 48.0);
+        assert_eq!((free.x, free.y), (442.0, 322.0));
+        assert_eq!(recentred(free, 212.0, 92.0), idle(400.0, 300.0));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useReducedMotion } from 'motion/react';
+import { useReducedMotionConfig } from 'motion/react';
 import { useEffect, useRef } from 'react';
 
 const VERTEX = `attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
@@ -70,7 +70,7 @@ function toRgb(hex: string): [number, number, number] {
 /** Purely decorative. Draws at 30fps, stops when hidden, stays blank without WebGL. */
 export function Sky({ hurried = false }: { hurried?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const pace = useRef(1);
   pace.current = hurried ? 7 : 1;
 

@@ -176,6 +176,11 @@ export async function resizePillWindow(width: number, height: number): Promise<v
   }
 }
 
+/** Takes the pill off the Windows taskbar, where it has no room to stand upright. */
+export async function liftPill(): Promise<void> {
+  if (isTauriRuntime()) await invoke('lift_pill');
+}
+
 export interface PillGlassShape {
   width: number;
   height: number;

@@ -1,8 +1,8 @@
 import { Mailbox, MoveRight, Waypoints } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotionConfig } from 'motion/react';
 import { useCallback, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { cn } from '../lib/cn';
-import type { SelectedFile, TransferItem } from '../lib/demo';
+import type { SelectedFile, TransferItem } from '../lib/model';
 import type { TransferRoute } from '../lib/transfer/types';
 
 /* ---------- Buttons ---------- */
@@ -182,7 +182,7 @@ export function RouteTag({ route }: { route: TransferRoute }) {
 
 export function Postmark({ word, size = 92 }: { word: string; size?: number }) {
   const id = useId();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const time = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   return (
     <motion.svg
@@ -282,7 +282,7 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
 
 /** A tick or a cross that draws itself. The shape says it as well as the colour. */
 export function VerdictMark({ tone, size = 40 }: { tone: 'good' | 'bad'; size?: number }) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const draw = (delay: number) => ({
     initial: reduceMotion ? false : { pathLength: 0, opacity: 0 },
     animate: { pathLength: 1, opacity: 1 },

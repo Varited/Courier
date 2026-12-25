@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig, useReducedMotionConfig } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { resizePillWindow, shapePillGlass, startWindowDrag } from '../../lib/platform';
@@ -7,9 +7,9 @@ import { isHeld, useCourierStore, type PillMode } from '../../state/courier-stor
 import { CourierMark } from '../CourierMark';
 import { TextMorph } from '../effects/text-morph';
 import { OnlineDot, percentOf } from '../ui';
-import { MORPH, pillShape, windowSize } from './geometry';
+import { CALM_MS, canStand, MORPH, pillShape, windowSize } from './geometry';
 import { LensFilter } from './LensFilter';
-import { VIEWS } from './views';
+import { useTurn, VIEWS } from './views';
 
 /** Views that dismiss themselves once they have been read. */
 const LINGER_MS: Partial<Record<PillMode, number>> = { delivered: 4200, notice: 9000 };
@@ -82,10 +82,23 @@ function titleFor(mode: PillMode, incoming: boolean, held: boolean): string {
   }
 }
 
+/**
+ * Motion drops every change of size where the system asks for less motion. The
+ * pill makes its own calmer one instead, so it is told not to, and only what is
+ * inside the pill follows the system.
+ */
 export function FloatingPill() {
+  const reduceMotion = !!useReducedMotionConfig();
+  return (
+    <MotionConfig reducedMotion="never">
+      <Pill reduceMotion={reduceMotion} />
+    </MotionConfig>
+  );
+}
+
+function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const store = useCourierStore();
   const shell = useShell();
-  const reduceMotion = useReducedMotion();
   const host = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
@@ -98,9 +111,12 @@ export function FloatingPill() {
   const transfer = store.activeTransfer;
   const percent = transfer ? percentOf(transfer) : 0;
   const online = store.connections.filter((person) => person.online).length;
-  const shape = pillShape(mode, shell.pill, contentHeight, transfer !== null);
+  const upright = store.uprightPill && canStand(style);
+  const standing = upright && !open;
+  const turn = useTurn();
+  const shape = pillShape(mode, shell.pill, contentHeight, transfer !== null, upright);
   const frame = windowSize(shape, shell.pill);
-  const durationMs = reduceMotion ? 0 : MORPH.durationMs;
+  const durationMs = reduceMotion ? CALM_MS : MORPH.durationMs;
 
   // Grow the native window before the shape needs the room, and shrink it only
   // once the shape has finished, so nothing is ever clipped mid-morph.
@@ -164,6 +180,7 @@ export function FloatingPill() {
     else setPillMode('expanded');
   };
 
+  const within = reduceMotion ? 'always' : 'never';
   const incomingFile =
     mode === 'delivered'
       ? store.settledTransfer?.direction === 'incoming'
@@ -172,9 +189,8 @@ export function FloatingPill() {
   // On a taskbar the pill grows upwards, so its bar is the bottom row.
   const rising = style === 'taskbar' && shell.pill.anchor === 'bottom';
   const verdict = mode === 'delivered' ? 'good' : mode === 'notice' ? 'bad' : undefined;
-  const morph = reduceMotion
-    ? { duration: 0 }
-    : style === 'glass' && native
+  const morph =
+    reduceMotion || (style === 'glass' && native)
       ? { duration: durationMs / 1000, ease: MORPH.ease }
       : { type: 'spring' as const, stiffness: 420, damping: open ? 31 : 36, mass: 0.9 };
 
@@ -184,6 +200,7 @@ export function FloatingPill() {
       data-testid="floating-pill"
       data-style={style}
       data-open={open}
+      data-upright={standing}
       data-verdict={verdict}
       className="pill relative shrink-0 select-none"
       initial={false}
@@ -215,6 +232,10 @@ export function FloatingPill() {
           aria-label="Toggle Courier pill"
           aria-expanded={open}
           onClick={toggle}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            turn?.();
+          }}
           onPointerDown={(event) => {
             press.current = { x: event.clientX, y: event.clientY };
             dragged.current = false;
@@ -236,21 +257,41 @@ export function FloatingPill() {
             press.current = null;
           }}
           className={cn(
-            'absolute inset-x-0 flex items-center justify-between -outline-offset-[3px]',
+            'absolute inset-x-0 flex items-center -outline-offset-[3px]',
             rising ? 'bottom-0' : 'top-0',
-            notched && !open ? 'px-3.5' : style === 'taskbar' && !open ? 'px-3' : 'px-4',
+            standing && !store.authUser ? 'justify-center' : 'justify-between',
+            standing ? 'flex-col py-4' : notched && !open ? 'px-3.5' : style === 'taskbar' && !open ? 'px-3' : 'px-4',
           )}
           style={{ height: shape.bar, borderRadius: 'inherit' }}
         >
           <span className="flex min-w-0 items-center gap-2">
-            {(!open || !notched) && <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />}
-            {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile, !!store.settledTransfer && isHeld(store.settledTransfer))}</TextMorph>}
+            {(!open || !notched) && (
+              <motion.span
+                className={cn('flex justify-center', standing && 'h-[30px] w-[30px] items-center')}
+                initial={false}
+                // Its nose points this far off straight up.
+                animate={{ rotate: standing ? -50 : 0 }}
+                transition={morph}
+              >
+                <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />
+              </motion.span>
+            )}
+            {open && (
+              <MotionConfig reducedMotion={within}>
+                <TextMorph className="whitespace-nowrap text-[13px] font-semibold">
+                  {titleFor(mode, !!incomingFile, !!store.settledTransfer && isHeld(store.settledTransfer))}
+                </TextMorph>
+              </MotionConfig>
+            )}
           </span>
-          {!open && (
+          {!open && (store.authUser || !standing) && (
             <motion.span
               key={transfer ? 'busy' : store.incoming ? 'incoming' : 'online'}
-              className="num flex items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold"
-              initial={reduceMotion ? false : { opacity: 0, scale: 0.8 }}
+              className={cn(
+                'num flex items-center gap-1.5 whitespace-nowrap font-semibold',
+                standing ? 'flex-col text-[12px]' : 'text-[13px]',
+              )}
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
             >
               {transfer ? (
@@ -258,11 +299,13 @@ export function FloatingPill() {
                   <Ring percent={percent} /> {percent}%
                 </>
               ) : store.incoming ? (
-                <span className="rounded-full bg-red px-2 text-[12px] font-bold leading-5 text-[#1a0503]">1 new</span>
+                <span className="rounded-full bg-red px-2 text-[12px] font-bold leading-5 text-[#1a0503]">{standing ? '1' : '1 new'}</span>
+              ) : !store.authUser ? (
+                'Sign in'
               ) : (
                 <>
                   <OnlineDot online={online > 0} /> {online}
-                  {!notched && style !== 'taskbar' && ' online'}
+                  {!notched && !standing && style !== 'taskbar' && ' online'}
                 </>
               )}
             </motion.span>
@@ -284,12 +327,18 @@ export function FloatingPill() {
               <motion.div
                 key={mode}
                 className={cn('absolute inset-x-0', rising ? 'bottom-0' : 'top-0')}
-                initial={reduceMotion ? false : { opacity: 0, filter: 'blur(8px)', scale: 0.96 }}
-                animate={{ opacity: 1, filter: 'blur(0px)', scale: 1 }}
-                exit={{ opacity: 0, filter: 'blur(8px)', scale: 0.98, transition: { duration: 0.13 } }}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(8px)', scale: 0.96 }}
+                animate={reduceMotion ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)', scale: 1 }}
+                exit={{
+                  opacity: 0,
+                  ...(!reduceMotion && { filter: 'blur(8px)', scale: 0.98 }),
+                  transition: { duration: 0.13 },
+                }}
                 transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
               >
-                <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                <MotionConfig reducedMotion={within}>
+                  <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                </MotionConfig>
               </motion.div>
             )}
           </AnimatePresence>

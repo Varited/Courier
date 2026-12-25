@@ -37,6 +37,16 @@ describe('pill per platform', () => {
     );
   });
 
+  it('stands on its end where it is free to, and nowhere else', () => {
+    const upright = pillShape('idle', FLOATING, 0, false, true);
+    expect(upright.height).toBeGreaterThan(upright.width);
+    // The shell takes a window this thin for a resting pill, whichever way it stands.
+    expect(windowSize(upright, FLOATING).width).toBeLessThanOrEqual(100);
+    expect(pillShape('idle', TASKBAR, 0, false, true)).toEqual(pillShape('idle', TASKBAR, 0, false));
+    expect(pillShape('idle', NOTCH, 0, false, true)).toEqual(pillShape('idle', NOTCH, 0, false));
+    expect(pillShape('expanded', FLOATING, 90, false, true)).toEqual(pillShape('expanded', FLOATING, 90, false));
+  });
+
   it('touches the top of the screen only in a notch', () => {
     const shape = { width: 200, height: 40, radius: 20, bar: 40 };
     expect(windowSize(shape, NOTCH).height).toBe(40 + WINDOW_MARGIN);

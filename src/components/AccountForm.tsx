@@ -1,9 +1,13 @@
-import { motion, useReducedMotion } from 'motion/react';
-import { useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
+import { motion, useReducedMotionConfig } from 'motion/react';
+import { useEffect, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from 'react';
 import { CircleX, LoaderCircle } from 'lucide-react';
+import { wakeServer } from '../lib/api';
 import { play } from '../lib/sound';
 import { useCourierStore } from '../state/courier-store';
 import { Button } from './ui';
+
+/** A server that is awake answers well within this. */
+const SLOW_MS = 4000;
 
 type Step = 'signin' | 'signup' | 'verify';
 
@@ -21,28 +25,41 @@ function Field({ label, ...props }: InputHTMLAttributes<HTMLInputElement> & { la
 }
 
 function Submit({ busy, children }: { busy: boolean; children: ReactNode }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [busy]);
   return (
-    <Button type="submit" kind="primary" disabled={busy} className="w-full">
-      {busy && <LoaderCircle size={16} className="animate-spin" />}
-      {children}
-    </Button>
+    <>
+      <Button type="submit" kind="primary" disabled={busy} className="w-full">
+        {busy && <LoaderCircle size={16} className="animate-spin" />}
+        {children}
+      </Button>
+      {slow && (
+        <p role="status" className="text-center text-[13px] text-ink-2">
+          Still trying. The server may be waking up, which can take a minute.
+        </p>
+      )}
+    </>
   );
 }
 
 /** Signing in, creating an account, and confirming the email address. */
 export function AccountForm({
   first = 'signin',
-  action,
   onUsername,
 }: {
   first?: Step;
-  /** Sits beside the heading. */
-  action?: ReactNode;
   /** Hears the username as it is typed. */
   onUsername?: (username: string) => void;
 }) {
   const store = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [step, setStep] = useState<Step>(first);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -51,6 +68,8 @@ export function AccountForm({
   const [info, setInfo] = useState<string | null>(null);
   // Counts refusals, so the same message shakes again the second time.
   const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => void wakeServer(), []);
 
   const refuse = () => {
     setAttempt((count) => count + 1);
@@ -137,10 +156,7 @@ export function AccountForm({
 
   return (
     <>
-      <div className={action ? 'flex items-start justify-between gap-4' : 'text-center'}>
-        <h2 className="display text-[26px]">{heading}</h2>
-        {action}
-      </div>
+      <h2 className="display text-center text-[26px]">{heading}</h2>
 
       {info && <p className="mt-3 text-ink-2">{info}</p>}
       {store.authError && (

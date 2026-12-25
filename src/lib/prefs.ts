@@ -4,6 +4,10 @@ export interface Preferences {
   theme: ThemePreference;
   notifications: boolean;
   sounds: boolean;
+  /** Play every animation, even where the system asks for fewer. */
+  alwaysAnimate: boolean;
+  /** The resting pill stands on its end. Never on a taskbar or in a notch. */
+  uprightPill: boolean;
   /** Has seen the welcome, or skipped it. */
   onboarded: boolean;
 }
@@ -14,6 +18,8 @@ const DEFAULTS: Preferences = {
   theme: 'system',
   notifications: true,
   sounds: true,
+  alwaysAnimate: false,
+  uprightPill: false,
   onboarded: false,
 };
 
@@ -24,6 +30,8 @@ export function loadPreferences(): Preferences {
       theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : DEFAULTS.theme,
       notifications: raw.notifications ?? DEFAULTS.notifications,
       sounds: raw.sounds ?? DEFAULTS.sounds,
+      alwaysAnimate: raw.alwaysAnimate ?? DEFAULTS.alwaysAnimate,
+      uprightPill: raw.uprightPill ?? DEFAULTS.uprightPill,
       onboarded: raw.onboarded ?? DEFAULTS.onboarded,
     };
   } catch {

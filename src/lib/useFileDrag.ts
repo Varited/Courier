@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useCourierStore } from '../state/courier-store';
-import type { SelectedFile } from './demo';
+import type { SelectedFile } from './model';
 import { bridgeNativeDrops, readBrowserDrop } from './platform';
 
 const carriesFiles = (event: DragEvent) =>

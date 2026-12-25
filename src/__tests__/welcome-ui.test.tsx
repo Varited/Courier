@@ -36,8 +36,6 @@ const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 /** Longer than the opening, and than any step takes to change to the next. */
 const SETTLED = 3000;
-/** How long the preview's pretend transfer takes from end to end. */
-const DEMO_TRANSFER = 5200;
 
 const press = async (name: string | RegExp, role = 'button') => {
   await user.click(screen.getByRole(role, { name }));
@@ -121,31 +119,5 @@ describe('the first run', () => {
     await open();
     expect(screen.getByTestId('floating-pill')).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Welcome to Courier' })).not.toBeInTheDocument();
-  });
-});
-
-describe('how a transfer ends', () => {
-  beforeEach(() => localStorage.setItem('courier.prefs', JSON.stringify({ onboarded: true })));
-
-  it('turns the pill red with the reason when a send breaks off', async () => {
-    await open();
-    await press(/Toggle Courier pill/);
-    await user.click(screen.getByRole('button', { name: 'Failure' }));
-    const pill = screen.getByTestId('floating-pill');
-    expect(pill).not.toHaveAttribute('data-verdict', 'bad');
-    await pass(DEMO_TRANSFER);
-    expect(pill).toHaveAttribute('data-verdict', 'bad');
-    expect(within(pill).getByRole('alert')).toHaveTextContent('Transfer stopped');
-    expect(played()).toEqual(['send', 'failure']);
-  });
-
-  it('turns it green when a file arrives', async () => {
-    await open();
-    await user.click(screen.getAllByRole('button', { name: 'Accept' })[0]);
-    const pill = screen.getByTestId('floating-pill');
-    expect(pill).not.toHaveAttribute('data-verdict', 'good');
-    await pass(DEMO_TRANSFER);
-    expect(pill).toHaveAttribute('data-verdict', 'good');
-    expect(played()).toContain('success');
   });
 });

@@ -4,7 +4,7 @@ import {
   motion,
   useMotionValue,
   useMotionValueEvent,
-  useReducedMotion,
+  useReducedMotionConfig,
   useTransform,
   type MotionValue,
 } from 'motion/react';
@@ -120,7 +120,7 @@ function Spent({ middle }: { middle: Point }) {
 
 /** Letters thrown out of the envelope, turning over as they find their places. */
 function Burst({ text }: { text: string }) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const total = text.length;
   let index = -1;
   return (
@@ -190,7 +190,7 @@ export function Welcome({
 }) {
   const store = useCourierStore();
   const shell = useShell();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const { width, height } = useWindowSize();
   // On the desktop the window stands free, with the desktop all round it.
   const free = shell.window === 'welcome' && shell.seeThrough;

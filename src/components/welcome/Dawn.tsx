@@ -1,4 +1,4 @@
-import { useReducedMotion, type MotionValue } from 'motion/react';
+import { useReducedMotionConfig, type MotionValue } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import type { Jelly } from '../../lib/jelly';
 
@@ -179,7 +179,7 @@ export function Dawn({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const flatRef = useRef<HTMLDivElement>(null);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const [flat, setFlat] = useState(false);
   const wave = useRef<{ tone: 'good' | 'bad'; at: number } | null>(null);
   const step = useRef(onStep);

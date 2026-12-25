@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, useReducedMotionConfig } from 'motion/react';
 import { useCourierStore } from '../../state/courier-store';
 import { FlightMap } from '../FlightMap';
 import { Sky } from '../Sky';
@@ -7,7 +7,7 @@ import { InboxRow, TransferRow } from './rows';
 
 export function HomeScreen() {
   const store = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const alone = store.connections.length === 0;
 
   return (

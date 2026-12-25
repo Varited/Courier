@@ -1,16 +1,16 @@
-import { AnimatePresence, animate, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, animate, motion, useReducedMotionConfig } from 'motion/react';
 import { useEffect } from 'react';
 import { ArrowLeftRight, Inbox, Navigation, Settings, Users } from 'lucide-react';
 import { cn } from '../lib/cn';
 import { listenMainShown, startWindowDrag, windowAction } from '../lib/platform';
 import { useShell } from '../lib/useShell';
 import { useCourierStore, type Screen } from '../state/courier-store';
-import { AuthOverlay } from './AuthOverlay';
 import { CourierMark } from './CourierMark';
 import { ConnectionsScreen } from './screens/Connections';
 import { InboxScreen, TransfersScreen } from './screens/Files';
 import { HomeScreen } from './screens/Home';
 import { SettingsScreen } from './screens/Settings';
+import { SignInScreen } from './screens/SignIn';
 import { Button, VerdictMark } from './ui';
 import { WindowControls } from './WindowControls';
 
@@ -32,7 +32,7 @@ const SCREENS: Record<Screen, () => React.JSX.Element> = {
 
 /** The window has no frame to appear with, so the page makes the entrance. */
 function useEntrance(active: boolean) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   useEffect(() => {
     const root = document.getElementById('root');
     if (!active || reduceMotion || !root) return undefined;
@@ -68,7 +68,10 @@ export function AppShell() {
     Inbox: store.inbox.length,
     Connections: store.pendingRequests.filter((request) => request.direction === 'incoming').length,
   };
-  const Current = SCREENS[store.screen];
+  // Signed out there are no people or files, so there is nothing else to open.
+  const nav = store.authUser ? NAV : NAV.filter(({ screen }) => screen === 'Home' || screen === 'Settings');
+  const here = nav.some(({ screen }) => screen === store.screen) ? store.screen : 'Home';
+  const Current = here === 'Home' && !store.authUser ? SignInScreen : SCREENS[here];
   const inWindow = shell.window === 'main';
   const trafficLights = inWindow && shell.os === 'macos';
   useEntrance(inWindow);
@@ -90,18 +93,11 @@ export function AppShell() {
           <span className="hidden text-[15px] font-bold tracking-tight [font-stretch:112%] sm:block">Courier</span>
         </div>
         <div className="flex items-center gap-2">
-          {store.authUser ? (
+          {store.authUser && (
             <>
               <span className="text-[13px] font-medium text-ink-2">@{store.authUser.username}</span>
               <Button small kind="quiet" onClick={() => void store.signOut()}>
                 Sign out
-              </Button>
-            </>
-          ) : (
-            <>
-              <span className="hidden text-[13px] text-ink-2 md:block">Preview data</span>
-              <Button small kind="primary" onClick={() => store.setShowAuth(true)}>
-                Sign in
               </Button>
             </>
           )}
@@ -114,8 +110,8 @@ export function AppShell() {
           aria-label="Main"
           className="flex shrink-0 justify-between gap-0.5 px-2 py-1.5 md:w-46 md:flex-col md:justify-start md:px-3 md:py-1"
         >
-          {NAV.map(({ screen, icon: Icon }) => {
-            const active = store.screen === screen;
+          {nav.map(({ screen, icon: Icon }) => {
+            const active = here === screen;
             const count = waiting[screen] ?? 0;
             return (
               <button
@@ -137,7 +133,7 @@ export function AppShell() {
                   />
                 )}
                 <Icon size={17} strokeWidth={2.1} aria-hidden="true" className="relative" />
-                <span className="relative">{screen}</span>
+                <span className="relative">{screen === 'Home' && !store.authUser ? 'Sign in' : screen}</span>
                 {count > 0 && (
                   <span
                     aria-hidden="true"
@@ -153,7 +149,7 @@ export function AppShell() {
 
         <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-sheet shadow-[var(--shadow-1)] md:mb-2.5 md:mr-2.5 md:rounded-[16px]">
           <motion.div
-            key={store.screen}
+            key={store.authUser ? here : `out-${here}`}
             className="h-full overflow-y-auto"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -193,8 +189,6 @@ export function AppShell() {
           )}
         </main>
       </div>
-
-      <AnimatePresence>{store.showAuth && <AuthOverlay />}</AnimatePresence>
     </div>
   );
 }

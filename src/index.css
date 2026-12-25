@@ -450,9 +450,8 @@ html[data-refracts] .lens {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .airmail-run,
-  .flow,
-  .signal {
+  /* Settings can overrule the system. */
+  html:not([data-animate]) :is(.airmail-run, .flow, .signal) {
     animation: none;
   }
 }

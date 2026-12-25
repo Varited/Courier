@@ -1,7 +1,7 @@
-import { AnimatePresence, motion, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotionConfig, useSpring, useTransform } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../lib/cn';
-import type { ConnectionPerson, TransferItem } from '../lib/demo';
+import type { ConnectionPerson, TransferItem } from '../lib/model';
 import {
   flightPath,
   homeSpot,
@@ -56,7 +56,7 @@ function Flight({ path, transfer }: { path: FlightPath; transfer: TransferItem }
 
 /** A send that broke off: the envelope drops out of the sky where it was. */
 function Fall({ path, at }: { path: FlightPath; at: number }) {
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const spot = pointOn(path, at);
   if (reduceMotion) return null;
   return (
@@ -118,7 +118,7 @@ function PersonSpot({
   onDropFile: (event: React.DragEvent) => void;
 }) {
   const { dragActive } = useCourierStore();
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReducedMotionConfig();
   const size = 54;
   return (
     <motion.button
