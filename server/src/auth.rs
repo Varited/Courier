@@ -18,6 +18,12 @@ pub struct JwtClaims {
     pub sub: String,
     pub exp: u64,
     pub iat: u64,
+    /// Unique per minted token. Without it, two sessions issued for the same
+    /// user in the same second are byte-identical JWTs and collide into one
+    /// session row, breaking per-device revocation. Tokens minted before this
+    /// field existed verify fine (defaulted).
+    #[serde(default)]
+    pub jti: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +117,7 @@ pub fn sign_hs256_jwt(user_id: &str, secret: &str, ttl_secs: u64) -> Result<Stri
         sub: user_id.to_string(),
         iat: now,
         exp: now.saturating_add(ttl_secs),
+        jti: crate::store::new_id("jti"),
     };
 
     let header_b64 = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&header_json).map_err(|_| AuthError::InvalidToken)?);
@@ -261,4 +268,23 @@ pub fn unix_now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two tokens minted for the same user in the same second must differ.
+    /// Identical tokens share one session row, so revoking one device can
+    /// leave another device's session alive — seen in CI as the flaky
+    /// `device_revoke_kills_that_devices_sessions_only` failure.
+    #[test]
+    fn same_user_tokens_issued_in_the_same_second_are_distinct() {
+        let a = sign_hs256_jwt("usr_1", "secret", 3600).unwrap();
+        let b = sign_hs256_jwt("usr_1", "secret", 3600).unwrap();
+        assert_ne!(
+            a, b,
+            "tokens issued in the same second must not collide byte-for-byte"
+        );
+    }
 }
