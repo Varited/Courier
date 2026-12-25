@@ -367,6 +367,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
                   ev.state === 'completed' ? item.fileSize : item.bytesTransferred,
                 speedBps: ev.state === 'completed' ? 0 : item.speedBps,
                 etaSeconds: ev.state === 'completed' ? 0 : item.etaSeconds,
+                error: ev.state === 'failed' ? ev.error ?? 'The transfer stopped without a reason.' : undefined,
               }
             : item,
         ),

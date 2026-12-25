@@ -239,6 +239,10 @@ pub async fn start(
         "upload_url": blobs.upload_url(&file.object_key, file.sealed_size),
         "expires_at_ms": file.expires_at_ms,
     });
+    eprintln!(
+        "offline: upload ticket created (transfer_id={}, object_key={}, sealed_bytes={})",
+        file.transfer_id, file.object_key, file.sealed_size
+    );
     state.offline.store.add_file(file).await.map_err(broken)?;
     Ok((StatusCode::CREATED, Json(answer)).into_response())
 }
@@ -303,6 +307,10 @@ pub async fn complete(
             .mark_ready(&transfer_id)
             .await
             .map_err(broken)?;
+        eprintln!(
+            "offline: upload verified (transfer_id={}, sealed_bytes={})",
+            transfer_id, file.sealed_size
+        );
         offline::offer(&state, &file).await;
     }
     Ok(Json(json!({ "expires_at_ms": file.expires_at_ms })).into_response())

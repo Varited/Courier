@@ -32,6 +32,8 @@ export interface TransferItem {
   path?: string;
   speedBps?: number;
   etaSeconds?: number | null;
+  /** Human-readable diagnostic preserved when a transfer stops. */
+  error?: string;
 }
 
 export interface SelectedFile {

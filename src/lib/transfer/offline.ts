@@ -53,11 +53,24 @@ const putWithProgress: Put = (url, body, { signal, onProgress }) =>
   new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
     const stop = () => request.abort();
-    const broke = () => reject(new OfflineError('connection', 'The upload broke off. Send the file again.'));
+    // The presigned URL is a credential: never put it in a console message.
+    const detail = () => request.responseText.trim().replace(/\s+/g, ' ').slice(0, 240);
+    const rejected = () => {
+      const status = request.status;
+      const suffix = detail() ? `: ${detail()}` : '';
+      const message = `B2 upload was rejected (HTTP ${status}${suffix}). Check the bucket CORS rule and B2 application-key permissions.`;
+      console.error('[courier] offline storage upload rejected', { status, statusText: request.statusText, detail: detail() });
+      reject(new OfflineError('refused', message));
+    };
+    const blocked = () => {
+      const message = 'B2 upload was blocked before Courier could read a response. Check the bucket S3 CORS rule, B2 application-key permissions, and your network.';
+      console.error('[courier] offline storage upload blocked', { status: request.status, statusText: request.statusText });
+      reject(new OfflineError('connection', message));
+    };
     request.open('PUT', url);
     request.upload.onprogress = (event) => onProgress(event.loaded);
-    request.onload = () => (request.status >= 200 && request.status < 300 ? resolve() : broke());
-    request.onerror = broke;
+    request.onload = () => (request.status >= 200 && request.status < 300 ? resolve() : rejected());
+    request.onerror = blocked;
     request.onabort = () => reject(signal.reason);
     request.onloadend = () => signal.removeEventListener('abort', stop);
     signal.addEventListener('abort', stop);

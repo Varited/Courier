@@ -83,6 +83,11 @@ export function TransferRow({ item }: { item: TransferItem }) {
             : `${item.peer} is downloading it`}
         </p>
       )}
+      {item.state === 'failed' && item.error && (
+        <p role="alert" className="mt-1.5 pl-13 text-[13px] text-red">
+          {item.error}
+        </p>
+      )}
       {running && (
         <div className="mt-2.5">
           <AirmailProgress percent={percent} label={`${item.fileName} progress`} />

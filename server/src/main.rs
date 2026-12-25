@@ -71,7 +71,13 @@ async fn main() {
         None => Arc::new(InMemoryOfflineStore::new()),
     };
     let blobs: Option<Arc<dyn BlobStore>> = match cfg.s3 {
-        Some(s3) => Some(Arc::new(S3BlobStore::new(s3).expect("bad S3_* settings"))),
+        Some(s3) => {
+            eprintln!(
+                "offline: storage enabled (endpoint={}, bucket={}, max_file_mb={})",
+                s3.endpoint, s3.bucket, cfg.offline_max_file_mb
+            );
+            Some(Arc::new(S3BlobStore::new(s3).expect("bad S3_* settings")))
+        }
         None => {
             eprintln!("warning: S3_* not set; files cannot wait for people who are offline");
             None

@@ -106,6 +106,23 @@ describe('sending', () => {
     expect(screen.getByTestId('flight')).toBeInTheDocument();
   });
 
+  it('shows the exact transfer failure in Transfers', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    drop(await screen.findByRole('button', { name: /^ada, / }), [new File(['x'], 'plan.pdf')]);
+    await within(pill()).findByText('To ada');
+    emit('state', {
+      transferId: 't1',
+      previousState: 'pending',
+      state: 'failed',
+      error: 'B2 upload was rejected (HTTP 403: SignatureDoesNotMatch).',
+    });
+    await user.click(screen.getByRole('button', { name: 'Transfers' }));
+    expect(screen.getAllByRole('alert').find((element) => element.tagName === 'P')).toHaveTextContent(
+      'B2 upload was rejected (HTTP 403: SignatureDoesNotMatch).',
+    );
+  });
+
   it('asks who gets a file dropped anywhere else, and says what it left out', async () => {
     render(<App />);
     const event = drop(window, [new File(['x'], 'one.txt'), new File(['y'], 'two.txt')]);
