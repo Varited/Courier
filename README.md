@@ -1,7 +1,22 @@
 <div align="center">
   <img src="./logo.png" alt="Courier" width="96">
-  <h1>Courier</h1> 
-  Courier is a desktop app for sending files to people you know.
+  <h1>Courier</h1>
+  <p>
+    
+  [![CI](https://github.com/Varited/Courier/actions/workflows/ci.yml/badge.svg)](https://github.com/Varited/Courier/actions/workflows/ci.yml)
+  [![Release](https://github.com/Varited/Courier/actions/workflows/release.yml/badge.svg)](https://github.com/Varited/Courier/actions/workflows/release.yml)
+  [![Made with Rust](https://img.shields.io/badge/Made%20with-Rust-1f425f.svg)](https://www.rust-lang.org/)
+  [![Releases](https://img.shields.io/github/v/release/Varited/Courier&logo=GitHub)](https://varited.github.io/courier)
+  
+  </p>
+
+  <p>
+
+  *Built by:* [Motocite](https://github.com/cmg-official) | [Tanaymetry](https://github.com/tanaymetry) | [UnaverageDeveloper](https://github.com/unaveragedeveloper)
+    
+  </p>
+  
+  <h5> Courier is a desktop app for sending files to people you know. </h5>
 </div>
 
 ## Send a file
