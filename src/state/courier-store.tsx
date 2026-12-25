@@ -667,7 +667,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         const next = await checkForUpdatePlatform();
         if (!next) {
           setAvailableUpdate(null);
-          setUpdateStatus(silent ? 'idle' : 'up-to-date');
+          setUpdateStatus('up-to-date');
           return;
         }
         setAvailableUpdate(next);
@@ -712,12 +712,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  useEffect(() => {
-    if (updateStatus !== 'up-to-date') return undefined;
-    const timer = window.setTimeout(() => setUpdateStatus('idle'), 4000);
-    return () => window.clearTimeout(timer);
-  }, [updateStatus]);
-
+  // Keep showing "Up to date" once verified instead of reverting to an unclear state.
   useEffect(() => {
     if (!isTauriRuntime()) return undefined;
     let active = true;
@@ -740,16 +735,23 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let initialTimer: number | undefined;
     let intervalTimer: number | undefined;
+    let lastCheck = 0;
+    const runCheck = () => {
+      const now = Date.now();
+      if (now - lastCheck < 60_000) return;
+      lastCheck = now;
+      void checkForUpdate({ silent: true });
+    };
+    const onFocus = () => runCheck();
     void getShellWindow().then((label) => {
       if (cancelled || label !== 'main') return;
-      initialTimer = window.setTimeout(() => void checkForUpdate({ silent: true }), 800);
-      intervalTimer = window.setInterval(
-        () => void checkForUpdate({ silent: true }),
-        6 * 60 * 60 * 1000,
-      );
+      initialTimer = window.setTimeout(runCheck, 800);
+      intervalTimer = window.setInterval(runCheck, 5 * 60 * 1000);
+      window.addEventListener('focus', onFocus);
     });
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', onFocus);
       if (initialTimer !== undefined) window.clearTimeout(initialTimer);
       if (intervalTimer !== undefined) window.clearInterval(intervalTimer);
     };

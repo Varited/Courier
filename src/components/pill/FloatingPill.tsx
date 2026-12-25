@@ -119,19 +119,23 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const frame = windowSize(shape, shell.pill);
   const durationMs = reduceMotion ? CALM_MS : MORPH.durationMs;
 
-  // Grow the native window before the shape needs the room, and shrink it only
-  // once the shape has finished, so nothing is ever clipped mid-morph.
+  // Grow immediately before the shape needs room; shrink once after the morph
+  // finishes. Skip redundant resizes so the pill never bounces or flickers.
   const lastFrame = useRef(frame);
   useEffect(() => {
     if (!native) return undefined;
     const from = lastFrame.current;
-    const reach = { width: Math.max(from.width, frame.width), height: Math.max(from.height, frame.height) };
-    void resizePillWindow(reach.width, reach.height);
+    if (from.width === frame.width && from.height === frame.height) return undefined;
+    const growing = frame.width > from.width || frame.height > from.height;
+    if (growing) {
+      lastFrame.current = frame;
+      void resizePillWindow(frame.width, frame.height);
+      return undefined;
+    }
     const timer = window.setTimeout(() => {
       lastFrame.current = frame;
       void resizePillWindow(frame.width, frame.height);
-    }, durationMs + 40);
-    lastFrame.current = reach;
+    }, durationMs + 60);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [native, frame.width, frame.height, durationMs]);

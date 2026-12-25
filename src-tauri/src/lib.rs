@@ -1061,15 +1061,46 @@ fn sync_pill_with_main(app: &AppHandle) -> Result<(), String> {
             state.main_maximized = false;
             (state.pre_max_rect.take(), state.pre_max_shell.take())
         })?;
-        if let (Some(rect), Some(shell)) = (restore_rect, restore_shell) {
-            let info = with_pill(app, |state| {
-                state.rect = rect;
-                state.info.pill = shell;
-                state.info.clone()
-            })?;
-            put_pill_for(app, &pill, rect)?;
-            app.emit("shell:changed", info).map_err(text)?;
-        }
+        let target = match (restore_rect, restore_shell) {
+            (Some(rect), Some(shell)) => {
+                let area = area_for(&pill, rect)?;
+                (rect.clamped_to(area), shell)
+            }
+            _ => {
+                let size = Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: (RESTING_SIZE.0 * scale).round(),
+                    height: (RESTING_SIZE.1 * scale).round(),
+                };
+                let wanted = default_pill_position(&pill, size, PillStyle::Floating)?;
+                let rect = Rect {
+                    x: wanted.x,
+                    y: wanted.y,
+                    ..size
+                };
+                let area = area_for(&pill, rect)?;
+                let (anchor, side) = shell::anchors_for(rect, area, OPEN_WIDTH * scale);
+                (
+                    rect.clamped_to(area),
+                    PillShell {
+                        style: PillStyle::Floating,
+                        notch_width: 0.0,
+                        notch_height: 0.0,
+                        dock_height: 0.0,
+                        anchor,
+                        side,
+                    },
+                )
+            }
+        };
+        let info = with_pill(app, |state| {
+            state.rect = target.0;
+            state.info.pill = target.1;
+            state.info.clone()
+        })?;
+        put_pill_for(app, &pill, target.0)?;
+        app.emit("shell:changed", info).map_err(text)?;
     }
     Ok(())
 }
