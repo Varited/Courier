@@ -16,8 +16,14 @@
     
   </p>
   
-  <h5> Courier is a desktop app for sending files to people you know. </h5>
+  <h3> Courier is a desktop app for sending files to people you know. </h3>
 </div>
+
+<a href="https://github.com/varited/courier/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=varited/courier" />
+</a>
+
+Made with [contrib.rocks](https://contrib.rocks).
 
 ## Send a file
 
@@ -42,4 +48,4 @@ You can cancel an active transfer at any time.
 
 Courier encrypts files in transit and while they wait for offline delivery. Exact username lookup keeps connections private, and blocking someone prevents them from sending requests or files.
 
-Offline files are temporary—not permanent cloud storage—and are deleted after their delivery window expires.
+Offline files are temporary, not permanent cloud storage, and are deleted after their delivery window expires.
