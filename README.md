@@ -1,0 +1,32 @@
+# Courier
+
+<p align="center">
+  <img src="./logo.png" alt="Courier" width="96">
+</p>
+
+Courier is a desktop app for sending files to people you know.
+
+## Send a file
+
+1. Add someone by their exact username.
+2. Drag a file onto the Courier pill.
+3. Choose the person you want to send it to.
+4. They accept or decline the request.
+5. Follow the transfer progress until the file arrives.
+
+You can cancel an active transfer at any time.
+
+## What Courier can do
+
+- Send files directly between devices when possible
+- Fall back to a relay when direct transfer is unavailable
+- Leave an encrypted file for someone who is offline for up to seven days
+- Keep incoming requests and transfer history in one place
+- Manage connections, signed-in devices, notifications, theme, and startup preferences
+- Let the recipient choose whether to accept or decline every file
+
+## Privacy and security
+
+Courier encrypts files in transit and while they wait for offline delivery. Exact username lookup keeps connections private, and blocking someone prevents them from sending requests or files.
+
+Offline files are temporary—not permanent cloud storage—and are deleted after their delivery window expires.
