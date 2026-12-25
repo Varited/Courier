@@ -742,7 +742,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     let intervalTimer: number | undefined;
     void getShellWindow().then((label) => {
       if (cancelled || label !== 'main') return;
-      initialTimer = window.setTimeout(() => void checkForUpdate({ silent: true }), 4000);
+      initialTimer = window.setTimeout(() => void checkForUpdate({ silent: true }), 800);
       intervalTimer = window.setInterval(
         () => void checkForUpdate({ silent: true }),
         6 * 60 * 60 * 1000,

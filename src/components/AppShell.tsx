@@ -113,8 +113,8 @@ function UpdateHeaderButton() {
       <Button
         small
         kind="quiet"
-        aria-label="Check for updates"
-        title={`Courier v${currentVersion} is up to date`}
+        aria-label="Up to date"
+        title={`Courier v${currentVersion} is up to date (click to check again)`}
         onClick={() => void store.checkForUpdate()}
       >
         <Check size={14} aria-hidden="true" className="text-ok" />
@@ -144,11 +144,11 @@ function UpdateHeaderButton() {
       small
       kind="quiet"
       aria-label="Check for updates"
-      title={`Check for updates (v${currentVersion})`}
+      title={`Courier v${currentVersion} — click to check for updates`}
       onClick={() => void store.checkForUpdate()}
     >
-      <RefreshCw size={14} aria-hidden="true" />
-      <span>Update</span>
+      <Check size={14} aria-hidden="true" className="text-ink-2" />
+      <span>v{currentVersion}</span>
     </Button>
   );
 }

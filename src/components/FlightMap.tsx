@@ -12,7 +12,13 @@ import {
   type FlightPath,
   type Point,
 } from '../lib/flight';
-import { projectGeo } from '../lib/location';
+import {
+  clampToEdge,
+  CONTINENTS,
+  distanceKm,
+  formatDistance,
+  projectCamera,
+} from '../lib/worldMap';
 import { pickFile } from '../lib/useFileDrag';
 import { isHeld, useCourierStore } from '../state/courier-store';
 import { Envelope, OnlineDot, Postmark, Stamp, useFilePicker } from './ui';
@@ -77,7 +83,6 @@ function Fall({ path, at }: { path: FlightPath; at: number }) {
 function Outcome({ good, transfer, path }: { good: boolean; transfer: TransferItem; path: FlightPath }) {
   const incoming = transfer.direction === 'incoming';
   const flown = transfer.bytesTransferred / transfer.fileSize;
-  // The curve is drawn from you outwards, so a file on its way in runs down it.
   const stretch = (length: number) => ({ pathLength: length, pathOffset: incoming ? 1 - length : 0 });
   const drawing = { duration: good ? 0.6 : 1.4, ease: 'easeOut' as const };
   return (
@@ -106,6 +111,7 @@ function PersonSpot({
   at,
   aimed,
   marked,
+  distanceLabel,
   onAim,
   onChoose,
   onDropFile,
@@ -114,6 +120,7 @@ function PersonSpot({
   at: Point;
   aimed: boolean;
   marked: boolean;
+  distanceLabel?: string;
   onAim: (aimed: boolean) => void;
   onChoose: () => void;
   onDropFile: (event: React.DragEvent) => void;
@@ -162,22 +169,46 @@ function PersonSpot({
         <OnlineDot online={person.online} />
         <span className="truncate">{person.username}</span>
       </span>
+      {(person.location?.label || distanceLabel) && (
+        <span className="pointer-events-none mt-0.5 max-w-full truncate rounded-md bg-sheet/80 px-1.5 text-[11px] font-medium text-ink-2">
+          {[person.location?.label, distanceLabel].filter(Boolean).join(' · ')}
+        </span>
+      )}
     </motion.button>
   );
 }
 
-/** Your people, and the route a file takes to reach them. */
+const isInsideViewport = (pt: Point, width: number, height: number, pad = 34) =>
+  pt.x >= pad && pt.x <= width - pad && pt.y >= pad && pt.y <= height - pad;
+
+/** Your people, accurately placed on a world map with cardinal edge arrows when off-screen. */
 export function FlightMap() {
   const store = useCourierStore();
   const { ref, width, height } = useSize();
   const [aimedAt, setAimedAt] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'world' | 'near'>('world');
+  const [focusedPeerId, setFocusedPeerId] = useState<string | null>(null);
   const chosen = useRef<string | null>(null);
   const picker = useFilePicker((file) => {
     if (chosen.current) store.sendTo(file, chosen.current);
   });
 
+  const focusedPeer = focusedPeerId
+    ? store.connections.find((p) => p.id === focusedPeerId && p.location) ?? null
+    : null;
+
+  const hasGeo = Boolean(store.myLocation || store.connections.some((p) => p.location));
+  const zoom = viewMode === 'near' ? 2.8 : 1.05;
+  const center = focusedPeer?.location
+    ? { lat: focusedPeer.location.lat, lon: focusedPeer.location.lon }
+    : viewMode === 'near' && store.myLocation
+      ? { lat: store.myLocation.lat, lon: store.myLocation.lon }
+      : { lat: 20, lon: 12 };
+
+  const project = (lat: number, lon: number) => projectCamera(lat, lon, center, zoom, width, height);
+
   const home = store.myLocation
-    ? projectGeo(store.myLocation.lat, store.myLocation.lon, width, height)
+    ? project(store.myLocation.lat, store.myLocation.lon)
     : homeSpot(width, height);
   const active = store.activeTransfer;
   const spots = spotsFor(width);
@@ -191,29 +222,65 @@ export function FlightMap() {
     .sort((a, b) => store.connections.indexOf(a) - store.connections.indexOf(b));
   const positionFor = (person: ConnectionPerson, index: number): Point =>
     person.location
-      ? projectGeo(person.location.lat, person.location.lon, width, height)
+      ? project(person.location.lat, person.location.lon)
       : { x: spots[index % spots.length].x * width, y: spots[index % spots.length].y * height };
+
   const more = store.connections.length - people.length;
   const { verdict } = store;
   const judged = verdict && store.transfers.find((item) => item.id === verdict.transferId);
   const delivered = judged && verdict?.tone === 'good' && !isHeld(judged) ? judged : null;
 
+  const continentPaths = CONTINENTS.map((ring) =>
+    ring
+      .map(([lon, lat], i) => {
+        const pt = project(lat, lon);
+        return `${i === 0 ? 'M' : 'L'}${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`;
+      })
+      .join(' ') + ' Z',
+  );
+
+  const homeOffscreen = hasGeo && !isInsideViewport(home, width, height);
+  const homeEdge = homeOffscreen ? clampToEdge(home, width, height, 48) : null;
+
   return (
-    <div ref={ref} className="absolute inset-0" data-testid="flight-map">
-      <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
-        {/* Subtle world graticule (latitude / longitude grid) */}
-        <g stroke="var(--sky-line)" strokeOpacity="0.14" strokeWidth="1" fill="none">
-          {[-45, -15, 15, 45, 70].map((lat) => {
-            const left = projectGeo(lat, -180, width, height);
-            const right = projectGeo(lat, 180, width, height);
-            return <line key={`lat-${lat}`} x1={left.x} y1={left.y} x2={right.x} y2={right.y} strokeDasharray={lat === 15 ? '3 4' : undefined} />;
-          })}
-          {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
-            const top = projectGeo(82, lon, width, height);
-            const bottom = projectGeo(-70, lon, width, height);
-            return <line key={`lon-${lon}`} x1={top.x} y1={top.y} x2={bottom.x} y2={bottom.y} />;
-          })}
+    <div ref={ref} className="absolute inset-0 overflow-hidden" data-testid="flight-map">
+      <svg className="absolute inset-0 h-full w-full overflow-hidden" aria-hidden="true">
+        {/* Accurate simplified world map & graticule */}
+        <g>
+          <g stroke="var(--sky-line)" strokeOpacity="0.14" strokeWidth="1" fill="none">
+            {[-45, -15, 0, 15, 45, 70].map((lat) => {
+              const left = project(lat, center.lon - 179.9);
+              const right = project(lat, center.lon + 179.9);
+              return (
+                <line
+                  key={`lat-${lat}`}
+                  x1={0}
+                  y1={left.y}
+                  x2={width}
+                  y2={right.y}
+                  strokeDasharray={lat === 0 ? '4 4' : undefined}
+                />
+              );
+            })}
+            {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
+              const top = project(85, lon);
+              return <line key={`lon-${lon}`} x1={top.x} y1={0} x2={top.x} y2={height} />;
+            })}
+          </g>
+          <g
+            fill="var(--sky-line)"
+            fillOpacity="0.13"
+            stroke="var(--sky-line)"
+            strokeOpacity="0.34"
+            strokeWidth="1.1"
+            strokeLinejoin="round"
+          >
+            {continentPaths.map((d, i) => (
+              <path key={i} d={d} />
+            ))}
+          </g>
         </g>
+
         {people.map((person, index) => {
           const to = positionFor(person, index);
           const path = flightPath(home, to);
@@ -258,45 +325,136 @@ export function FlightMap() {
         })}
       </svg>
 
-      <div
-        className="absolute flex w-28 flex-col items-center"
-        style={{ left: home.x - 56, top: home.y - 26 }}
-        title={store.myLocation?.label}
-      >
-        <span className="relative flex h-13 w-13 items-center justify-center rounded-full bg-ink text-sheet">
-          <span className="signal absolute inset-0 rounded-full bg-ink" />
-          <span className="relative text-[13px] font-semibold">You</span>
-        </span>
-        {store.myLocation?.label && (
-          <span className="mt-1 max-w-full truncate rounded-md bg-sheet/85 px-1.5 text-[11px] font-medium text-ink-2">
-            {store.myLocation.label}
+      {/* "You" marker on map (or cardinal edge button if panned away) */}
+      {!homeOffscreen ? (
+        <div
+          className="absolute flex w-28 flex-col items-center"
+          style={{ left: home.x - 56, top: home.y - 26 }}
+          title={store.myLocation?.label}
+        >
+          <span className="relative flex h-13 w-13 items-center justify-center rounded-full bg-ink text-sheet shadow-md">
+            <span className="signal absolute inset-0 rounded-full bg-ink" />
+            <span className="relative text-[13px] font-semibold">You</span>
           </span>
-        )}
-      </div>
+          {store.myLocation?.label && (
+            <span className="mt-1 max-w-full truncate rounded-md bg-sheet/85 px-1.5 text-[11px] font-medium text-ink-2">
+              {store.myLocation.label}
+            </span>
+          )}
+        </div>
+      ) : (
+        homeEdge && (
+          <button
+            type="button"
+            onClick={() => setFocusedPeerId(null)}
+            className="absolute z-10 flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-[12px] font-semibold text-sheet shadow-lg transition-transform hover:scale-105"
+            style={{ left: homeEdge.x, top: homeEdge.y, transform: 'translate(-50%, -50%)' }}
+            aria-label="Center map back on your location"
+          >
+            <span aria-hidden="true">{homeEdge.arrow}</span>
+            <span>You</span>
+          </button>
+        )
+      )}
 
-      {people.map((person, index) => (
-        <PersonSpot
-          key={person.id}
-          person={person}
-          at={positionFor(person, index)}
-          aimed={aimedAt === person.id}
-          marked={delivered?.direction === 'outgoing' && delivered.peer === person.username}
-          onAim={(aimed) => setAimedAt((current) => (aimed ? person.id : current === person.id ? null : current))}
-          onChoose={() => {
-            chosen.current = person.username;
-            picker.open();
-          }}
-          onDropFile={(event) => {
-            const file = pickFile(event);
-            setAimedAt(null);
-            if (!file) return;
-            // Claimed here, so the window-wide handler must not stage it too.
-            event.preventDefault();
-            event.stopPropagation();
-            store.sendTo(file, person.username);
-          }}
-        />
-      ))}
+      {/* Connections on map, or hovering cardinal edge buttons when off-screen */}
+      {people.map((person, index) => {
+        const at = positionFor(person, index);
+        const distLabel =
+          store.myLocation && person.location
+            ? formatDistance(distanceKm(store.myLocation, person.location))
+            : undefined;
+        const offscreen = Boolean(person.location) && !isInsideViewport(at, width, height);
+
+        if (offscreen) {
+          const edge = clampToEdge(at, width, height, 52);
+          return (
+            <button
+              key={person.id}
+              type="button"
+              onClick={() => {
+                setFocusedPeerId(person.id);
+                setViewMode('near');
+              }}
+              className="absolute z-10 flex items-center gap-1.5 rounded-full bg-raised px-3 py-1.5 text-[12px] font-semibold text-ink shadow-[var(--shadow-2)] ring-1 ring-line transition-transform hover:scale-105"
+              style={{ left: edge.x, top: edge.y, transform: 'translate(-50%, -50%)' }}
+              aria-label={`Jump to ${person.username}${distLabel ? `, ${distLabel} away` : ''}`}
+            >
+              <span aria-hidden="true" className="text-blue">
+                {edge.arrow}
+              </span>
+              <OnlineDot online={person.online} className="h-1.5 w-1.5" />
+              <span className="max-w-24 truncate">{person.username}</span>
+              {distLabel && <span className="num text-[11px] font-normal text-ink-2">{distLabel}</span>}
+            </button>
+          );
+        }
+
+        return (
+          <PersonSpot
+            key={person.id}
+            person={person}
+            at={at}
+            aimed={aimedAt === person.id}
+            marked={delivered?.direction === 'outgoing' && delivered.peer === person.username}
+            distanceLabel={distLabel}
+            onAim={(aimed) => setAimedAt((current) => (aimed ? person.id : current === person.id ? null : current))}
+            onChoose={() => {
+              chosen.current = person.username;
+              picker.open();
+            }}
+            onDropFile={(event) => {
+              const file = pickFile(event);
+              setAimedAt(null);
+              if (!file) return;
+              event.preventDefault();
+              event.stopPropagation();
+              store.sendTo(file, person.username);
+            }}
+          />
+        );
+      })}
+
+      {/* Compact World / Near me zoom controls */}
+      {hasGeo && (
+        <div className="absolute right-4 top-4 z-10 flex items-center gap-1 rounded-[10px] bg-raised/90 p-0.5 shadow-[var(--shadow-1)] ring-1 ring-line backdrop-blur">
+          {focusedPeer && (
+            <button
+              type="button"
+              onClick={() => setFocusedPeerId(null)}
+              className="rounded-[8px] px-2.5 py-1 text-[12px] font-medium text-ink-2 hover:bg-hover hover:text-ink"
+            >
+              You
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setFocusedPeerId(null);
+              setViewMode('world');
+            }}
+            className={cn(
+              'rounded-[8px] px-2.5 py-1 text-[12px] font-medium',
+              viewMode === 'world' && !focusedPeer ? 'bg-blue text-on-blue' : 'text-ink-2 hover:text-ink',
+            )}
+          >
+            World
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFocusedPeerId(null);
+              setViewMode('near');
+            }}
+            className={cn(
+              'rounded-[8px] px-2.5 py-1 text-[12px] font-medium',
+              viewMode === 'near' && !focusedPeer ? 'bg-blue text-on-blue' : 'text-ink-2 hover:text-ink',
+            )}
+          >
+            Near me
+          </button>
+        </div>
+      )}
 
       {more > 0 && (
         <button
@@ -304,7 +462,7 @@ export function FlightMap() {
           onClick={() => store.setScreen('Connections')}
           className={cn(
             'absolute right-4 rounded-lg bg-sheet/85 px-2 py-1 text-[13px] font-medium text-ink-2 hover:text-ink',
-            isNarrow(width) ? 'top-2' : 'bottom-3',
+            isNarrow(width) ? 'top-14' : 'bottom-3',
           )}
         >
           {more} more
