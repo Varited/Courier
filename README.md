@@ -17,13 +17,13 @@
   </p>
   
   <h3> Courier is a desktop app for sending files to people you know. </h3>
+
+  <a href="https://github.com/varited/courier/graphs/contributors">
+    <img src="https://contrib.rocks/image?repo=varited/courier" />
+  </a>
+
+  Made with [contrib.rocks](https://contrib.rocks).
 </div>
-
-<a href="https://github.com/varited/courier/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=varited/courier" />
-</a>
-
-Made with [contrib.rocks](https://contrib.rocks).
 
 ## Send a file
 
