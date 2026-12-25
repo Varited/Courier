@@ -36,15 +36,17 @@ const { spawn } = require('child_process');
 const exe = process.env.LOCALAPPDATA + '/Courier/courier.exe';
 let browser, pill;
 async function start(label) {
-  if (browser) { await browser.close().catch(() => {}); execFileSync('taskkill', ['/F', '/T', '/IM', 'courier.exe']); await sleep(2000); }
+  if (browser) { await sleep(7000); await browser.close().catch(() => {}); execFileSync('taskkill', ['/F', '/T', '/IM', 'courier.exe']); await sleep(2000); }
   spawn(exe, { detached: true, stdio: 'ignore' }).unref();
   browser = pill = undefined;
   for (let i = 0; i < 40 && !browser; i++) { try { browser = await chromium.connectOverCDP('http://127.0.0.1:9222'); } catch { await sleep(500); } }
   for (let i = 0; i < 20 && !pill; i++) { await sleep(500); for (const p of browser.contexts().flatMap((c) => c.pages())) if ((await p.evaluate(() => document.documentElement.dataset.shell).catch(() => '')) === 'pill') pill = p; }
-  if (label === 'first') {
+  await sleep(1500);
+  if (!(await pill.evaluate(() => !!document.querySelector('.pill')))) {
+    console.log('(first run: skipping the welcome)');
     await pill.evaluate(() => localStorage.setItem('courier.prefs', JSON.stringify({ onboarded: true })));
     await pill.evaluate(() => window.__TAURI_INTERNALS__.invoke('close_welcome')).catch(() => {});
-    await sleep(1500); return start('after welcome');
+    await pill.reload();
   }
   await sleep(2500); console.log('--', label, 'rest', rect(), await look());
 }
