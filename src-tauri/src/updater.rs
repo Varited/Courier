@@ -499,14 +499,9 @@ fn apply_installer(app: &AppHandle, installer_path: &Path, _asset_name: &str) ->
             .map_err(|e| format!("Could not create DMG mount folder: {e}"))?;
 
         let attached = std::process::Command::new("hdiutil")
-            .args([
-                "attach",
-                "-nobrowse",
-                "-readonly",
-                "-mountpoint",
-                &mount_point.to_string_lossy(),
-                &installer_path.to_string_lossy(),
-            ])
+            .args(["attach", "-nobrowse", "-readonly", "-mountpoint"])
+            .arg(&mount_point)
+            .arg(installer_path)
             .status()
             .map_err(|e| format!("Could not mount update DMG: {e}"))?;
 
@@ -518,14 +513,13 @@ fn apply_installer(app: &AppHandle, installer_path: &Path, _asset_name: &str) ->
             let _ = fs::remove_dir_all(&backup_app);
 
             let copied = std::process::Command::new("ditto")
-                .args([
-                    &source_app.to_string_lossy(),
-                    &staged_app.to_string_lossy(),
-                ])
+                .arg(&source_app)
+                .arg(&staged_app)
                 .status();
 
             let _ = std::process::Command::new("hdiutil")
-                .args(["detach", "-quiet", &mount_point.to_string_lossy()])
+                .args(["detach", "-quiet"])
+                .arg(&mount_point)
                 .status();
 
             if let Ok(status) = copied {
@@ -536,7 +530,8 @@ fn apply_installer(app: &AppHandle, installer_path: &Path, _asset_name: &str) ->
                     let _ = fs::remove_dir_all(&backup_app);
                     let _ = fs::remove_file(installer_path);
                     let _ = std::process::Command::new("open")
-                        .args(["-n", &bundle_path.to_string_lossy()])
+                        .arg("-n")
+                        .arg(&bundle_path)
                         .spawn();
                     app.exit(0);
                     return Ok(());
