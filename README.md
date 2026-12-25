@@ -22,7 +22,7 @@
     <img src="https://contrib.rocks/image?repo=varited/courier" />
   </a>
 
-  Made with [contrib.rocks](https://contrib.rocks).
+  *Built for:* ![SyntaxHacks](https://img.shields.io/badge/Syntax_Hacks-2026-000000?style=for-the-badge&logo=devpost&logoColor=white)
 </div>
 
 ## Send a file
