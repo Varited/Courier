@@ -103,7 +103,9 @@ struct PillState {
     /// cleanly into the empty middle of the titlebar).
     main_maximized: bool,
     /// Where the pill sat before the main window was maximized.
+    #[cfg(target_os = "windows")]
     pre_max_rect: Option<Rect>,
+    #[cfg(target_os = "windows")]
     pre_max_shell: Option<PillShell>,
 }
 
@@ -141,7 +143,9 @@ impl Default for ShellState {
             remember_pill_position: false,
             suppress_move: false,
             main_maximized: false,
+            #[cfg(target_os = "windows")]
             pre_max_rect: None,
+            #[cfg(target_os = "windows")]
             pre_max_shell: None,
         }))
     }
@@ -1275,14 +1279,12 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
         if let WindowEvent::Moved(position) = event {
             // Ignore our own programmatic moves, taskbar-managed moves, and drags in progress.
             if with_pill(&handle, |state| {
-                if state.suppress_move || state.main_maximized {
-                    return true;
-                }
+                let mut ignore = state.suppress_move || state.main_maximized;
                 #[cfg(target_os = "windows")]
-                if state.held || state.info.pill.style == PillStyle::Taskbar {
-                    return true;
+                {
+                    ignore = ignore || state.held || state.info.pill.style == PillStyle::Taskbar;
                 }
-                false
+                ignore
             })
             .unwrap_or(true)
             {
