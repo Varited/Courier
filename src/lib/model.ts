@@ -1,5 +1,6 @@
 import type { BinarySource } from './transfer/types';
 import type { TransferRoute, TransferState } from './transfer/types';
+import type { UserLocation } from './location';
 
 export interface ConnectionPerson {
   id: string;
@@ -7,6 +8,8 @@ export interface ConnectionPerson {
   online: boolean;
   /** Backend connection row id, used for remove/block. */
   connectionId?: string;
+  /** Approximate globe location shared by this person, when available. */
+  location?: UserLocation;
 }
 
 export interface InboxItem {

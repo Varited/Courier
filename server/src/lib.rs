@@ -76,6 +76,7 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/devices", get(routes::auth::list_devices))
         .route("/devices/:id", delete(routes::auth::revoke_device))
         // people & connections (server-side permission enforced)
+        .route("/location", put(routes::connections::update_location))
         .route("/users/lookup", get(routes::connections::lookup_user))
         .route("/connections", get(routes::connections::list_connections))
         .route("/connections/request", post(routes::connections::request_connection))

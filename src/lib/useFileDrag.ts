@@ -38,15 +38,15 @@ export function useFileDrag(): void {
     const onOver = (event: DragEvent) => {
       if (!carriesFiles(event)) return;
       event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
       window.clearTimeout(leaving);
       setDragActive(true);
     };
     const onLeave = (event: DragEvent) => {
       if (event.relatedTarget !== null) return;
-      // Left the window, or so WebKit says: it also omits the related target
-      // between two elements, and then the next dragover follows at once.
+      // Left the window, or a mid-drag pill resize briefly interrupted WebView2.
       window.clearTimeout(leaving);
-      leaving = window.setTimeout(() => setDragActive(false), 120);
+      leaving = window.setTimeout(() => setDragActive(false), 260);
     };
     const onDrop = (event: DragEvent) => {
       if (!carriesFiles(event)) return;

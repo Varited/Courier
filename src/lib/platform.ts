@@ -177,6 +177,19 @@ export async function setPillPosition(position: PillPosition): Promise<void> {
   }
 }
 
+export async function getRememberPillPosition(): Promise<boolean> {
+  if (isTauriRuntime()) {
+    return invoke<boolean>('get_remember_pill_position');
+  }
+  return false;
+}
+
+export async function setRememberPillPosition(enabled: boolean): Promise<void> {
+  if (isTauriRuntime()) {
+    await invoke('set_remember_pill_position', { enabled });
+  }
+}
+
 export async function resizePillWindow(width: number, height: number): Promise<void> {
   if (isTauriRuntime()) {
     await invoke('resize_pill', { width, height });

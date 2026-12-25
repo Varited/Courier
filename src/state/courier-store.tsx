@@ -39,8 +39,10 @@ import {
   requestNotificationAccess,
   saveReceivedFile,
   setNativeTheme,
+  setRememberPillPosition as setNativeRememberPillPosition,
 } from '../lib/platform';
 import { formatBytes } from '../lib/format';
+import { detectUserLocation, isValidLocation, type UserLocation } from '../lib/location';
 import { play, setSoundEnabled } from '../lib/sound';
 import { loadPreferences, savePreferences, type ThemePreference } from '../lib/prefs';
 import type { UpdateInfo, UpdateProgress, UpdateStatus } from '../lib/updater';
@@ -135,6 +137,9 @@ interface CourierStoreValue {
   uprightPill: boolean;
   /** Stands the resting pill on its end, or lays it flat again. */
   setUprightPill: (upright: boolean) => void;
+  rememberPillPosition: boolean;
+  setRememberPillPosition: (remember: boolean) => void;
+  myLocation: UserLocation | null;
   autoUpdate: boolean;
   setAutoUpdate: (enabled: boolean) => void;
   currentVersion: string;
@@ -228,8 +233,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     sounds: soundsEnabled,
     alwaysAnimate,
     uprightPill,
+    rememberPillPosition,
     autoUpdate,
   } = prefs;
+  const [myLocation, setMyLocation] = useState<UserLocation | null>(null);
   const [currentVersion, setCurrentVersion] = useState('0.1.0');
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
@@ -513,7 +520,23 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         setConnections((current) =>
           current.map((person) => (person.id === user_id ? { ...person, online } : person)),
         );
+      } else if ((msg as { event: string }).event === 'presence:location') {
+        const data = (msg as unknown as { data?: { user_id?: string; location?: unknown } }).data;
+        if (data?.user_id && isValidLocation(data.location)) {
+          const { user_id, location } = data as { user_id: string; location: UserLocation };
+          setConnections((current) =>
+            current.map((person) => (person.id === user_id ? { ...person, location } : person)),
+          );
+        }
       }
+    });
+
+    // Resolve and share the user's approximate location for the globe map.
+    let locationActive = true;
+    void detectUserLocation().then((loc) => {
+      if (!locationActive) return;
+      setMyLocation(loc);
+      void api.updateLocation(loc).catch(() => undefined);
     });
 
     listed = (async () => {
@@ -524,6 +547,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
           username: c.peer_username ?? c.peer_id,
           online: presence.get(c.peer_id) ?? false,
           connectionId: c.id,
+          location: isValidLocation(c.peer_location) ? c.peer_location : undefined,
         }));
         connectionsRef.current = people;
         setConnections(people);
@@ -547,6 +571,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     })();
 
     return () => {
+      locationActive = false;
       unsubProgress();
       unsubState();
       unsubComplete();
@@ -601,6 +626,13 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const setAlwaysAnimate = useCallback((enabled: boolean) => updatePrefs({ alwaysAnimate: enabled }), [updatePrefs]);
 
   const setUprightPill = useCallback((upright: boolean) => updatePrefs({ uprightPill: upright }), [updatePrefs]);
+  const setRememberPillPosition = useCallback(
+    (remember: boolean) => {
+      updatePrefs({ rememberPillPosition: remember });
+      void setNativeRememberPillPosition(remember).catch(() => undefined);
+    },
+    [updatePrefs],
+  );
 
   const setAutoUpdate = useCallback((enabled: boolean) => updatePrefs({ autoUpdate: enabled }), [updatePrefs]);
 
@@ -1144,6 +1176,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setAlwaysAnimate,
       uprightPill,
       setUprightPill,
+      rememberPillPosition,
+      setRememberPillPosition,
+      myLocation,
       autoUpdate,
       setAutoUpdate,
       currentVersion,
@@ -1207,6 +1242,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setAlwaysAnimate,
       uprightPill,
       setUprightPill,
+      rememberPillPosition,
+      setRememberPillPosition,
+      myLocation,
       autoUpdate,
       setAutoUpdate,
       currentVersion,

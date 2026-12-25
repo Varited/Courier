@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::{
     routes::authenticate_http,
-    state::AppState,
+    state::{AppState, UserLocation},
     store::connections::{ConnectionError, ConnectionRecord},
 };
 
@@ -80,6 +80,8 @@ async fn connection_json(
         .flatten()
         .map(|u| u.username);
 
+    let peer_location = state.locations.read().await.get(&peer_id).cloned();
+
     json!({
         "id": record.id,
         "requester_id": record.requester_id,
@@ -87,6 +89,7 @@ async fn connection_json(
         "state": record.state,
         "peer_id": peer_id,
         "peer_username": peer_username,
+        "peer_location": peer_location,
         "created_at_ms": record.created_at_ms,
         "updated_at_ms": record.updated_at_ms,
     })
@@ -95,6 +98,54 @@ async fn connection_json(
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
+
+/// `PUT /api/v1/location` → `200 { location }`
+/// Stores the authenticated user's approximate globe coordinates and shares
+/// them with connected peers over WebSocket.
+pub async fn update_location(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<UserLocation>,
+) -> impl IntoResponse {
+    let user_id = match authenticate_http(&state, &headers).await {
+        Ok(uid) => uid,
+        Err(resp) => return resp.into_response(),
+    };
+    if !body.lat.is_finite()
+        || !body.lon.is_finite()
+        || !(-90.0..=90.0).contains(&body.lat)
+        || !(-180.0..=180.0).contains(&body.lon)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid coordinates" })),
+        )
+            .into_response();
+    }
+    let location = UserLocation {
+        lat: body.lat,
+        lon: body.lon,
+        label: body.label.trim().chars().take(64).collect(),
+    };
+    state
+        .locations
+        .write()
+        .await
+        .insert(user_id.clone(), location.clone());
+
+    let payload = json!({
+        "event": "presence:location",
+        "data": {
+            "user_id": user_id,
+            "location": location,
+        }
+    });
+    if let Ok(text) = serde_json::to_string(&payload) {
+        state.hub.broadcast_except(&user_id, &text).await;
+    }
+
+    (StatusCode::OK, Json(json!({ "location": location }))).into_response()
+}
 
 /// `GET /api/v1/users/lookup?username=<exact>` → `200 { user }`
 /// Exact username match only; blocked pairs are hidden (404).

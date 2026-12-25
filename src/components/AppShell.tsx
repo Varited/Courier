@@ -243,7 +243,7 @@ export function AppShell() {
         <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-sheet shadow-[var(--shadow-1)] md:mb-2.5 md:mr-2.5 md:rounded-[16px]">
           <motion.div
             key={store.authUser ? here : `out-${here}`}
-            className="h-full overflow-y-auto"
+            className="scroll-quiet h-full overflow-y-auto"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.2 }}

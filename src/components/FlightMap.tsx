@@ -12,6 +12,7 @@ import {
   type FlightPath,
   type Point,
 } from '../lib/flight';
+import { projectGeo } from '../lib/location';
 import { pickFile } from '../lib/useFileDrag';
 import { isHeld, useCourierStore } from '../state/courier-store';
 import { Envelope, OnlineDot, Postmark, Stamp, useFilePicker } from './ui';
@@ -175,7 +176,9 @@ export function FlightMap() {
     if (chosen.current) store.sendTo(file, chosen.current);
   });
 
-  const home = homeSpot(width, height);
+  const home = store.myLocation
+    ? projectGeo(store.myLocation.lat, store.myLocation.lon, width, height)
+    : homeSpot(width, height);
   const active = store.activeTransfer;
   const spots = spotsFor(width);
   // Whoever is in a transfer, then whoever is online, gets a place first.
@@ -184,8 +187,12 @@ export function FlightMap() {
       const rank = (p: ConnectionPerson) => (p.username === active?.peer ? 0 : p.online ? 1 : 2);
       return rank(a) - rank(b);
     })
-    .slice(0, spots.length)
+    .slice(0, Math.max(spots.length, store.connections.filter((p) => p.location).length))
     .sort((a, b) => store.connections.indexOf(a) - store.connections.indexOf(b));
+  const positionFor = (person: ConnectionPerson, index: number): Point =>
+    person.location
+      ? projectGeo(person.location.lat, person.location.lon, width, height)
+      : { x: spots[index % spots.length].x * width, y: spots[index % spots.length].y * height };
   const more = store.connections.length - people.length;
   const { verdict } = store;
   const judged = verdict && store.transfers.find((item) => item.id === verdict.transferId);
@@ -194,8 +201,21 @@ export function FlightMap() {
   return (
     <div ref={ref} className="absolute inset-0" data-testid="flight-map">
       <svg className="absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
+        {/* Subtle world graticule (latitude / longitude grid) */}
+        <g stroke="var(--sky-line)" strokeOpacity="0.14" strokeWidth="1" fill="none">
+          {[-45, -15, 15, 45, 70].map((lat) => {
+            const left = projectGeo(lat, -180, width, height);
+            const right = projectGeo(lat, 180, width, height);
+            return <line key={`lat-${lat}`} x1={left.x} y1={left.y} x2={right.x} y2={right.y} strokeDasharray={lat === 15 ? '3 4' : undefined} />;
+          })}
+          {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
+            const top = projectGeo(82, lon, width, height);
+            const bottom = projectGeo(-70, lon, width, height);
+            return <line key={`lon-${lon}`} x1={top.x} y1={top.y} x2={bottom.x} y2={bottom.y} />;
+          })}
+        </g>
         {people.map((person, index) => {
-          const to = { x: spots[index].x * width, y: spots[index].y * height };
+          const to = positionFor(person, index);
           const path = flightPath(home, to);
           const flying = active?.peer === person.username;
           const lit = flying || aimedAt === person.id;
@@ -239,20 +259,26 @@ export function FlightMap() {
       </svg>
 
       <div
-        className="absolute flex w-24 flex-col items-center"
-        style={{ left: home.x - 48, top: home.y - 26 }}
+        className="absolute flex w-28 flex-col items-center"
+        style={{ left: home.x - 56, top: home.y - 26 }}
+        title={store.myLocation?.label}
       >
         <span className="relative flex h-13 w-13 items-center justify-center rounded-full bg-ink text-sheet">
           <span className="signal absolute inset-0 rounded-full bg-ink" />
           <span className="relative text-[13px] font-semibold">You</span>
         </span>
+        {store.myLocation?.label && (
+          <span className="mt-1 max-w-full truncate rounded-md bg-sheet/85 px-1.5 text-[11px] font-medium text-ink-2">
+            {store.myLocation.label}
+          </span>
+        )}
       </div>
 
       {people.map((person, index) => (
         <PersonSpot
           key={person.id}
           person={person}
-          at={{ x: spots[index].x * width, y: spots[index].y * height }}
+          at={positionFor(person, index)}
           aimed={aimedAt === person.id}
           marked={delivered?.direction === 'outgoing' && delivered.peer === person.username}
           onAim={(aimed) => setAimedAt((current) => (aimed ? person.id : current === person.id ? null : current))}

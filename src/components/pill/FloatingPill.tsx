@@ -9,7 +9,7 @@ import { TextMorph } from '../effects/text-morph';
 import { OnlineDot, percentOf } from '../ui';
 import { CALM_MS, canStand, MORPH, pillShape, windowSize } from './geometry';
 import { LensFilter } from './LensFilter';
-import { useTurn, VIEWS } from './views';
+import { PillDialogContext, useTurn, VIEWS } from './views';
 
 /** Views that dismiss themselves once they have been read. */
 const LINGER_MS: Partial<Record<PillMode, number>> = { delivered: 4200, notice: 9000 };
@@ -102,6 +102,7 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
+  const fileDialogOpen = useRef(false);
   const [contentHeight, setContentHeight] = useState(200);
 
   const native = shell.window === 'pill';
@@ -149,23 +150,34 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   }, [pillMode, setPillMode]);
 
   // The quick panel is a glance: look away and it folds. Nothing else does.
+  // Never fold while the OS file dialog is open, or the hidden <input> unmounts
+  // and the pill glitches mid-resize.
   useEffect(() => {
     if (pillMode === 'idle') return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setPillMode('idle');
     };
     const fold = () => {
+      if (fileDialogOpen.current) return;
       if (pillMode === 'expanded') setPillMode('idle');
     };
     const onPointer = (event: PointerEvent) => {
       if (!host.current?.contains(event.target as Node)) fold();
     };
+    const onFocus = () => {
+      if (!fileDialogOpen.current) return;
+      window.setTimeout(() => {
+        fileDialogOpen.current = false;
+      }, 300);
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('pointerdown', onPointer);
+    window.addEventListener('focus', onFocus);
     if (native) window.addEventListener('blur', fold);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointer);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', fold);
     };
   }, [native, pillMode, setPillMode]);
@@ -337,7 +349,9 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
                 transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
               >
                 <MotionConfig reducedMotion={within}>
-                  <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                  <PillDialogContext.Provider value={fileDialogOpen}>
+                    <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                  </PillDialogContext.Provider>
                 </MotionConfig>
               </motion.div>
             )}

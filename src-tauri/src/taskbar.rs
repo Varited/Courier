@@ -7,7 +7,7 @@ use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::Shell::{
     SHAppBarMessage, SHQueryUserNotificationState, ABM_GETSTATE, ABS_AUTOHIDE, APPBARDATA,
-    QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetSystemMetrics, GetWindow, GetWindowRect, IsWindowVisible,
@@ -88,14 +88,30 @@ pub fn dragging() -> bool {
 }
 
 /// Whether a game, a film or a presentation has the screen to itself.
+/// Note: intentionally omits `QUNS_BUSY`, which Windows reports for ordinary
+/// maximized windows and Start menu interactions.
 pub fn covered_by_full_screen() -> bool {
     let mut state = 0;
     // SAFETY: `state` outlives the call.
     let ok = unsafe { SHQueryUserNotificationState(&mut state) } >= 0;
-    ok && matches!(
-        state,
-        QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE
-    )
+    ok && matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// Re-asserts topmost z-order without stealing focus or moving the pill, so it
+/// does not stay stuck behind the taskbar or Start menu after they are clicked.
+pub fn ensure_topmost(pill: HWND) {
+    // SAFETY: window handle is valid for the live pill window; flags prevent move/resize/focus.
+    unsafe {
+        SetWindowPos(
+            pill,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+    }
 }
 
 /// Clicking the taskbar lifts it over the pill. This lifts the pill back, and
@@ -111,15 +127,7 @@ pub fn raise_above(pill: HWND) {
                 return;
             }
             if above == bar && IsWindowVisible(bar) != 0 {
-                SetWindowPos(
-                    pill,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
+                ensure_topmost(pill);
                 return;
             }
             above = GetWindow(above, GW_HWNDPREV);

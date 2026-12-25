@@ -41,6 +41,7 @@ export interface ApiConnection {
   state: 'pending' | 'accepted' | 'declined';
   peer_id: string;
   peer_username: string | null;
+  peer_location?: { lat: number; lon: number; label: string } | null;
   created_at_ms: number;
   updated_at_ms: number;
 }
@@ -230,6 +231,12 @@ export const api = {
 
   async listConnections(): Promise<ConnectionLists> {
     return request<ConnectionLists>('/connections');
+  },
+
+  async updateLocation(location: { lat: number; lon: number; label: string }): Promise<{
+    location: { lat: number; lon: number; label: string };
+  }> {
+    return request('/location', { method: 'PUT', body: location });
   },
 
   async requestConnection(username: string): Promise<{ connection: ApiConnection }> {

@@ -119,6 +119,18 @@ export function SettingsScreen() {
             <Switch label="Upright pill" checked={store.uprightPill} onChange={store.setUprightPill} />
           </Row>
         )}
+        {shell.pill.style !== 'notch' && (
+          <Row
+            label="Remember my pill position after startup"
+            detail="Restore where you left the pill instead of placing it at the top center"
+          >
+            <Switch
+              label="Remember my pill position after startup"
+              checked={store.rememberPillPosition}
+              onChange={store.setRememberPillPosition}
+            />
+          </Row>
+        )}
       </Group>
 
       <Group title={platformDeviceLabel(shell.os)}>

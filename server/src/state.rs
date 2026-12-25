@@ -1,6 +1,15 @@
 use std::{collections::HashMap, sync::Arc};
 
+use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, RwLock};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UserLocation {
+    pub lat: f64,
+    pub lon: f64,
+    #[serde(default)]
+    pub label: String,
+}
 
 use crate::{
     auth::{ConnectionPolicy, SessionAuth},
@@ -51,6 +60,7 @@ pub struct AppState {
     pub services: Services,
     pub offline: Offline,
     pub hub: Arc<ConnectionHub>,
+    pub locations: Arc<RwLock<HashMap<String, UserLocation>>>,
 }
 
 impl AppState {
@@ -91,6 +101,7 @@ impl AppState {
             services,
             offline: Offline::default(),
             hub: Arc::new(ConnectionHub::default()),
+            locations: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 

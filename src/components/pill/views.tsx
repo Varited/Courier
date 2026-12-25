@@ -1,7 +1,7 @@
 import { BorderBeam } from 'border-beam';
 import { motion, useReducedMotionConfig } from 'motion/react';
 import { FolderOpen, PanelsTopLeft, RotateCw, X } from 'lucide-react';
-import { useRef, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type MutableRefObject, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import type { ConnectionPerson } from '../../lib/model';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
@@ -127,15 +127,21 @@ function SignedOutView() {
   );
 }
 
+/** Tracks when an OS file dialog is open so the pill does not collapse on blur. */
+export const PillDialogContext = createContext<MutableRefObject<boolean> | null>(null);
+
 function QuickPanel() {
   const store = useCourierStore();
+  const dialogOpen = useContext(PillDialogContext);
   const recipient = useRef<string | null>(null);
   const picker = useFilePicker((file) => {
+    if (dialogOpen) dialogOpen.current = false;
     if (recipient.current) store.sendTo(file, recipient.current);
     else store.dropFile(file);
   });
   const choose = (username: string | null) => {
     recipient.current = username;
+    if (dialogOpen) dialogOpen.current = true;
     picker.open();
   };
 
