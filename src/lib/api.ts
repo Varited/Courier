@@ -177,6 +177,15 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return payload as T;
 }
 
+/** Free hosting puts an idle server to sleep. Any request wakes it, in about a minute. */
+export async function wakeServer(): Promise<void> {
+  try {
+    await fetch(`${getServerBaseUrl()}/health`);
+  } catch {
+    /* whoever signs in hears about it then */
+  }
+}
+
 export const api = {
   async register(input: { email: string; username: string; password: string }): Promise<RegisterResult> {
     return request<RegisterResult>('/auth/register', { method: 'POST', body: input, token: null });
