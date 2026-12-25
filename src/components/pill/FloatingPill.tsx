@@ -269,7 +269,8 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
               <motion.span
                 className={cn('flex justify-center', standing && 'h-[30px] w-[30px] items-center')}
                 initial={false}
-                animate={{ rotate: standing ? -90 : 0 }}
+                // Its nose points this far off straight up.
+                animate={{ rotate: standing ? -50 : 0 }}
                 transition={morph}
               >
                 <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />

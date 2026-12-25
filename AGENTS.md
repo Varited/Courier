@@ -2,7 +2,7 @@
 
 > **Project:** Courier (Cross-platform File Transfer Desktop App)
 > **Product Spec:** [PROMPT.md](./PROMPT.md)
-> **Logo:** `logo.png` in the repository root (placeholder — to be finalized)
+> **Logo:** `logo.png` in the repository root
 
 ---
 

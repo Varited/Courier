@@ -1,16 +1,19 @@
-/** The logo's pill, dot and arrow, drawn in the current ink. */
+import day from '../assets/courier-day.png';
+import night from '../assets/courier-night.png';
+import plane from '../assets/plane.png';
+
+/** The paper plane from `logo.png`. `size` is its width. */
 export function CourierMark({ size = 28 }: { size?: number }) {
+  return <img src={plane} width={size} height={Math.round(size * 0.72)} alt="" draggable={false} className="block shrink-0" />;
+}
+
+/** The plane and the lettering, for where Courier introduces itself. */
+export function CourierLogo() {
   return (
-    <svg width={size} height={size * 0.5} viewBox="0 0 48 24" fill="none" aria-hidden="true">
-      <rect x="1.5" y="1.5" width="45" height="21" rx="10.5" stroke="currentColor" strokeWidth="3" />
-      <circle cx="12.5" cy="12" r="3.6" fill="var(--edge-red)" />
-      <path
-        d="M21 12h14m-5-5 5.2 5-5.2 5"
-        stroke="currentColor"
-        strokeWidth="3"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <div role="img" aria-label="Courier by Varited" className="flex items-center justify-center gap-3">
+      <CourierMark size={92} />
+      <img src={day} alt="" draggable={false} className="w-40 [.theme-dark_&]:hidden" />
+      <img src={night} alt="" draggable={false} className="hidden w-40 [.theme-dark_&]:block" />
+    </div>
   );
 }

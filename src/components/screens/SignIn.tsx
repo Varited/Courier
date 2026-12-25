@@ -1,5 +1,6 @@
 import { motion, useReducedMotionConfig } from 'motion/react';
 import { AccountForm } from '../AccountForm';
+import { CourierLogo } from '../CourierMark';
 import { Sky } from '../Sky';
 
 /** All there is to see until someone signs in. */
@@ -15,6 +16,8 @@ export function SignInScreen() {
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 320, damping: 26 }}
       >
+        <CourierLogo />
+        <div className="h-5" />
         <AccountForm />
       </motion.section>
     </div>
