@@ -90,6 +90,20 @@ jobs:
       - name: Clippy lint check
         run: cargo clippy -p courier --all-targets -- -D warnings
 
+      # A new computer has no settings yet, and neither does this one.
+      - name: Start the app for the first time
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build -p courier
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $app = Start-Process target/debug/courier.exe -PassThru -RedirectStandardError stderr.txt
+          Start-Sleep -Seconds 10
+          Get-Content stderr.txt
+          if ($app.HasExited) { throw "Courier quit on its first start" }
+          if (-not (Test-Path "$env:APPDATA/app.courier.desktop/welcomed")) { throw "The first run was not noted" }
+          Stop-Process -Id $app.Id
+
   docker:
     name: Server Docker Build
     runs-on: ubuntu-latest

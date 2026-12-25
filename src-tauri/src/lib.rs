@@ -535,10 +535,16 @@ fn area_for(window: &WebviewWindow, rect: Rect) -> Result<Rect, String> {
         .ok_or_else(|| "no monitor is attached".to_string())
 }
 
-fn position_store_path(app: &AppHandle) -> Result<PathBuf, String> {
+/// Where Courier keeps its own small files. Made here, because on a new
+/// computer nothing else has made it yet.
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(text)?;
     fs::create_dir_all(&dir).map_err(text)?;
-    Ok(dir.join("pill-position.json"))
+    Ok(dir)
+}
+
+fn position_store_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(config_dir(app)?.join("pill-position.json"))
 }
 
 fn remember_position(app: &AppHandle, position: PillPosition) -> Result<(), String> {
@@ -735,11 +741,7 @@ fn dock_pill(app: &AppHandle, pill: &WebviewWindow, dock: shell::Dock) -> Result
 
 #[cfg(target_os = "windows")]
 fn dock_store_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app
-        .path()
-        .app_config_dir()
-        .map_err(text)?
-        .join("pill-dock.json"))
+    Ok(config_dir(app)?.join("pill-dock.json"))
 }
 
 /// Keeps the pill on the taskbar as it moves, resizes, gains tray icons, goes
@@ -907,15 +909,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 /// can turn that off again. The pill asks for the welcome itself, because only the
 /// pages know who has seen it.
 fn welcome_once(app: &AppHandle) -> Result<(), String> {
-    let marker = app.path().app_config_dir().map_err(text)?.join("welcomed");
+    let marker = config_dir(app)?.join("welcomed");
     if marker.exists() {
         return Ok(());
     }
+    fs::write(marker, b"").map_err(text)?;
     #[cfg(not(debug_assertions))]
     {
         let _ = app.autolaunch().enable();
     }
-    fs::write(marker, b"").map_err(text)
+    Ok(())
 }
 
 fn set_up(app: &AppHandle) -> Result<(), String> {
@@ -988,7 +991,11 @@ fn set_up(app: &AppHandle) -> Result<(), String> {
     if let Err(err) = build_tray(app) {
         eprintln!("[courier] no system tray: {err}");
     }
-    welcome_once(app)
+    // An error returned from here ends the app without a word to anyone.
+    if let Err(err) = welcome_once(app) {
+        eprintln!("[courier] could not note the first run: {err}");
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
