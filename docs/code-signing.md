@@ -4,7 +4,7 @@ Courier's Windows installers (`.exe` / `.msi`) trigger **Windows Defender SmartS
 
 ## Enable free open-source signing (one-time)
 
-1. Apply at **SignPath Foundation**: https://signpath.org/open-source (requires the repository owner's GitHub/email identity).
+1. Go to **SignPath Foundation**: https://signpath.org and click **Apply** in the top-right corner (requires the repository owner's GitHub/email identity).
 2. Create a SignPath project linked to `Varited/Courier` with:
    - **Repository URL:** `https://github.com/Varited/Courier`
    - **Artifact configuration:** `release-signing` (signs `*.exe` and `*.msi` produced by GitHub Actions)
