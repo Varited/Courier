@@ -70,6 +70,7 @@ jobs:
         run: npm run tauri:build -- --config "$TAURI_RELEASE_CONFIG" ${{ matrix.build_args }}
 
       - name: Upload Windows installers
+        id: upload-windows
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v4
         with:
@@ -78,6 +79,19 @@ jobs:
           path: |
             target/release/bundle/msi/*.msi
             target/release/bundle/nsis/*setup*.exe
+
+      - name: Sign Windows installers (SignPath Foundation)
+        if: runner.os == 'Windows' && vars.SIGNPATH_ENABLED == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: courier
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: release-signing
+          github-artifact-id: ${{ steps.upload-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: target/signed-windows
 
       - name: Upload macOS installers
         if: runner.os == 'macOS'
