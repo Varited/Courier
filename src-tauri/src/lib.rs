@@ -466,6 +466,15 @@ fn write_new_file(folder: &Path, name: &str, data: &[u8]) -> std::io::Result<Pat
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn format_windows_select_arg(path: &str) -> String {
+    let normalized = path
+        .strip_prefix(r"\\?\")
+        .unwrap_or(path)
+        .replace('/', "\\");
+    format!("/select,\"{normalized}\"")
+}
+
 #[tauri::command]
 fn open_file_location(path: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
@@ -476,7 +485,8 @@ fn open_file_location(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open")
-            .args(["-R", &path])
+            .arg("-R")
+            .arg(&target)
             .spawn()
             .map_err(text)?;
         Ok(())
@@ -484,9 +494,10 @@ fn open_file_location(path: String) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
-        let normalized = path.replace('/', "\\");
+        use std::os::windows::process::CommandExt;
+        // Explorer expects `/select,"C:\path with spaces\file.ext"`, not a single quoted token.
         std::process::Command::new("explorer")
-            .arg(format!("/select,{normalized}"))
+            .raw_arg(format_windows_select_arg(&path))
             .spawn()
             .map_err(text)?;
         Ok(())
@@ -1253,6 +1264,18 @@ mod tests {
         assert_eq!(fs::read(first).unwrap(), b"one");
         assert_eq!(fs::read(second).unwrap(), b"two");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn windows_select_arg_quotes_only_the_path_and_strips_verbatim_prefix() {
+        assert_eq!(
+            format_windows_select_arg(r"C:/Users/HP/Downloads/note (1).txt"),
+            r#"/select,"C:\Users\HP\Downloads\note (1).txt""#
+        );
+        assert_eq!(
+            format_windows_select_arg(r"\\?\C:\Users\HP\Downloads\my file.pdf"),
+            r#"/select,"C:\Users\HP\Downloads\my file.pdf""#
+        );
     }
 
     #[test]
