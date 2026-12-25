@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Download the latest Courier desktop releases for Windows, macOS, and Linux."
+    />
+    <title>Courier Releases</title>
+    <link rel="icon" href="https://raw.githubusercontent.com/Varited/Courier/main/logo.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Material+Icons&display=swap"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="./" aria-label="Courier releases home">
+        <img
+          class="brand-mark"
+          src="https://raw.githubusercontent.com/Varited/Courier/main/logo.png"
+          alt=""
+          width="48"
+          height="48"
+        />
+        <span>Courier</span>
+      </a>
+      <a class="header-link" href="https://github.com/Varited/Courier">
+        <span class="material-icons" aria-hidden="true">star</span>
+        Star it on GitHub
+      </a>
+    </header>
+
+    <main>
+      <section class="intro">
+        <h1>Courier releases</h1>
+      </section>
+
+      <div id="status" class="status" role="status" aria-live="polite">Loading releases…</div>
+      <section id="latest" class="latest" aria-label="Latest release"></section>
+      <section id="previous" class="previous" aria-label="Previous releases"></section>
+
+      <noscript>
+        <p class="fallback">
+          JavaScript is needed to load the latest releases.
+          <a href="https://github.com/Varited/Courier/releases">View releases on GitHub</a>.
+        </p>
+      </noscript>
+    </main>
+
+    <footer>
+      <p>
+        Courier releases are provided by
+        <a href="https://github.com/Varited/Courier">GitHub</a>.
+      </p>
+    </footer>
+
+    <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/lib/marked.umd.js" defer></script>
+    <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.6/dist/purify.min.js" defer></script>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
