@@ -54,8 +54,20 @@ jobs:
         with:
           workspaces: "."
 
+      - name: Set bundle version from release tag
+        shell: bash
+        run: |
+          tag='${{ inputs.tag }}'
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must be a SemVer version, optionally prefixed with v (for example v0.2.0)."
+            exit 1
+          fi
+          echo "TAURI_RELEASE_CONFIG={\"version\":\"$version\"}" >> "$GITHUB_ENV"
+
       - name: Build Tauri app
-        run: npm run tauri:build -- ${{ matrix.build_args }}
+        shell: bash
+        run: npm run tauri:build -- --config "$TAURI_RELEASE_CONFIG" ${{ matrix.build_args }}
 
       - name: Upload Windows installers
         if: runner.os == 'Windows'
