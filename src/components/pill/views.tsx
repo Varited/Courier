@@ -101,7 +101,7 @@ function TurnButton() {
   if (!turn) return null;
   const label = uprightPill && canStand(pill.style) ? 'Lay the pill flat' : 'Stand the pill up';
   return (
-    <Button small className="w-8 px-0" aria-label={label} title={label} onClick={turn}>
+    <Button small className="w-8 !px-0" aria-label={label} title={label} onClick={turn}>
       <RotateCw size={15} />
     </Button>
   );

@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotionConfig } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig, useReducedMotionConfig } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { resizePillWindow, shapePillGlass, startWindowDrag } from '../../lib/platform';
@@ -82,10 +82,23 @@ function titleFor(mode: PillMode, incoming: boolean, held: boolean): string {
   }
 }
 
+/**
+ * Motion drops every change of size where the system asks for less motion. The
+ * pill makes its own calmer one instead, so it is told not to, and only what is
+ * inside the pill follows the system.
+ */
 export function FloatingPill() {
+  const reduceMotion = !!useReducedMotionConfig();
+  return (
+    <MotionConfig reducedMotion="never">
+      <Pill reduceMotion={reduceMotion} />
+    </MotionConfig>
+  );
+}
+
+function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const store = useCourierStore();
   const shell = useShell();
-  const reduceMotion = useReducedMotionConfig();
   const host = useRef<HTMLDivElement>(null);
   const press = useRef<{ x: number; y: number } | null>(null);
   const dragged = useRef(false);
@@ -167,6 +180,7 @@ export function FloatingPill() {
     else setPillMode('expanded');
   };
 
+  const within = reduceMotion ? 'always' : 'never';
   const incomingFile =
     mode === 'delivered'
       ? store.settledTransfer?.direction === 'incoming'
@@ -243,8 +257,9 @@ export function FloatingPill() {
             press.current = null;
           }}
           className={cn(
-            'absolute inset-x-0 flex items-center justify-between -outline-offset-[3px]',
+            'absolute inset-x-0 flex items-center -outline-offset-[3px]',
             rising ? 'bottom-0' : 'top-0',
+            standing && !store.authUser ? 'justify-center' : 'justify-between',
             standing ? 'flex-col py-4' : notched && !open ? 'px-3.5' : style === 'taskbar' && !open ? 'px-3' : 'px-4',
           )}
           style={{ height: shape.bar, borderRadius: 'inherit' }}
@@ -260,9 +275,15 @@ export function FloatingPill() {
                 <CourierMark size={notched || (style === 'taskbar' && !open) ? 26 : 30} />
               </motion.span>
             )}
-            {open && <TextMorph className="whitespace-nowrap text-[13px] font-semibold">{titleFor(mode, !!incomingFile, !!store.settledTransfer && isHeld(store.settledTransfer))}</TextMorph>}
+            {open && (
+              <MotionConfig reducedMotion={within}>
+                <TextMorph className="whitespace-nowrap text-[13px] font-semibold">
+                  {titleFor(mode, !!incomingFile, !!store.settledTransfer && isHeld(store.settledTransfer))}
+                </TextMorph>
+              </MotionConfig>
+            )}
           </span>
-          {!open && (
+          {!open && (store.authUser || !standing) && (
             <motion.span
               key={transfer ? 'busy' : store.incoming ? 'incoming' : 'online'}
               className={cn(
@@ -279,7 +300,7 @@ export function FloatingPill() {
               ) : store.incoming ? (
                 <span className="rounded-full bg-red px-2 text-[12px] font-bold leading-5 text-[#1a0503]">{standing ? '1' : '1 new'}</span>
               ) : !store.authUser ? (
-                !standing && 'Sign in'
+                'Sign in'
               ) : (
                 <>
                   <OnlineDot online={online > 0} /> {online}
@@ -314,7 +335,9 @@ export function FloatingPill() {
                 }}
                 transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
               >
-                <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                <MotionConfig reducedMotion={within}>
+                  <View mode={mode} rising={rising} onHeight={setContentHeight} />
+                </MotionConfig>
               </motion.div>
             )}
           </AnimatePresence>
