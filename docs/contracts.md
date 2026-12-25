@@ -28,6 +28,8 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | `open_file_location` | `{ path: string }` | `void` | Member 1 |
 | `get_file_meta` | `{ path: string }` | `{ path: string; name: string; size: number }`; fails for folders | Member 1 |
 | `read_dropped_file` | `{ path: string; start: number; end: number }` | `ArrayBuffer`; only for files dropped on Courier since it started | Member 1 |
+| `check_for_update` | — | `UpdateInfo \| null` (latest GitHub Release if newer SemVer than current app) | Member 1 |
+| `install_update` | `{ update: UpdateInfo }` | `void` (downloads, verifies SHA-256, replaces install in place, relaunches) | Member 1 |
 
 `ShellInfo` tells the UI what it is drawn on:
 ```ts
@@ -51,6 +53,7 @@ Events:
 - `main:shown` → sent to the main window just before it appears, so it can animate in.
 - `welcome:closed` → when the first run's window goes, however it was closed.
 - `courier:sync` → sent between the pill and main windows by `platform.ts` to share the session and theme.
+- `update:progress` → `{ downloaded: number; total: number }`, emitted while `install_update` downloads a release asset.
 
 File drops: the UI always handles DOM `drop` events. On macOS and Windows the webview sends them (`dragDropEnabled: false`). On Linux WebKitGTK withholds the files, so the shell catches the drop (`dragDropEnabled: true`) and `bridgeNativeDrops()` replays it as DOM events.
 

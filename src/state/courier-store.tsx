@@ -25,12 +25,16 @@ import {
 } from '../lib/api';
 import {
   broadcastSync,
+  checkForUpdate as checkForUpdatePlatform,
+  getAppInfo,
   getHostPlatform,
   getShellWindow,
+  installUpdate as installUpdatePlatform,
   isTauriRuntime,
-  openWelcomeWindow,
   listenSync,
+  listenUpdateProgress,
   notify,
+  openWelcomeWindow,
   platformDeviceLabel,
   requestNotificationAccess,
   saveReceivedFile,
@@ -39,6 +43,7 @@ import {
 import { formatBytes } from '../lib/format';
 import { play, setSoundEnabled } from '../lib/sound';
 import { loadPreferences, savePreferences, type ThemePreference } from '../lib/prefs';
+import type { UpdateInfo, UpdateProgress, UpdateStatus } from '../lib/updater';
 import {
   createLiveTransferController,
   type LiveTransferHandle,
@@ -130,6 +135,15 @@ interface CourierStoreValue {
   uprightPill: boolean;
   /** Stands the resting pill on its end, or lays it flat again. */
   setUprightPill: (upright: boolean) => void;
+  autoUpdate: boolean;
+  setAutoUpdate: (enabled: boolean) => void;
+  currentVersion: string;
+  updateStatus: UpdateStatus;
+  availableUpdate: UpdateInfo | null;
+  updateProgress: UpdateProgress | null;
+  updateError: string | null;
+  checkForUpdate: (options?: { silent?: boolean }) => Promise<void>;
+  installUpdate: () => Promise<void>;
 
   /** Never been welcomed on this computer, so nothing else should show yet. */
   isNew: boolean;
@@ -208,7 +222,22 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [settledId, setSettledId] = useState<string | null>(null);
   const [prefs, setPrefs] = useState(loadPreferences);
-  const { theme, notifications: notificationsEnabled, sounds: soundsEnabled, alwaysAnimate, uprightPill } = prefs;
+  const {
+    theme,
+    notifications: notificationsEnabled,
+    sounds: soundsEnabled,
+    alwaysAnimate,
+    uprightPill,
+    autoUpdate,
+  } = prefs;
+  const [currentVersion, setCurrentVersion] = useState('0.1.0');
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const updateBusyRef = useRef(false);
+  const autoUpdateRef = useRef(autoUpdate);
+  autoUpdateRef.current = autoUpdate;
   useEffect(() => {
     setSoundEnabled(soundsEnabled);
   }, [soundsEnabled]);
@@ -572,6 +601,127 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const setAlwaysAnimate = useCallback((enabled: boolean) => updatePrefs({ alwaysAnimate: enabled }), [updatePrefs]);
 
   const setUprightPill = useCallback((upright: boolean) => updatePrefs({ uprightPill: upright }), [updatePrefs]);
+
+  const setAutoUpdate = useCallback((enabled: boolean) => updatePrefs({ autoUpdate: enabled }), [updatePrefs]);
+
+  const installUpdate = useCallback(async () => {
+    const info = availableUpdate;
+    if (!info || updateBusyRef.current) return;
+    updateBusyRef.current = true;
+    setUpdateError(null);
+    setUpdateProgress(null);
+    setUpdateStatus(isTauriRuntime() ? 'downloading' : 'installing');
+    try {
+      await installUpdatePlatform(info);
+      setUpdateStatus(isTauriRuntime() ? 'installing' : 'available');
+    } catch (err) {
+      const detail = errorMessage(err, 'Could not install the update.');
+      setUpdateError(detail);
+      setUpdateStatus('error');
+      judge('bad', 'Update failed', detail);
+    } finally {
+      updateBusyRef.current = false;
+    }
+  }, [availableUpdate, judge]);
+
+  const checkForUpdate = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (updateBusyRef.current) return;
+      const silent = options?.silent ?? false;
+      updateBusyRef.current = true;
+      setUpdateError(null);
+      if (!silent) setUpdateStatus('checking');
+      try {
+        const next = await checkForUpdatePlatform();
+        if (!next) {
+          setAvailableUpdate(null);
+          setUpdateStatus(silent ? 'idle' : 'up-to-date');
+          return;
+        }
+        setAvailableUpdate(next);
+        setUpdateStatus('available');
+
+        // Auto-install only inside the desktop app when no transfer is active.
+        if (
+          silent &&
+          isTauriRuntime() &&
+          autoUpdateRef.current &&
+          !transfersRef.current.some(isRunning)
+        ) {
+          setUpdateStatus('downloading');
+          await installUpdatePlatform(next);
+          setUpdateStatus('installing');
+        }
+      } catch (err) {
+        if (!silent) {
+          const detail = errorMessage(err, 'Could not check for updates.');
+          setUpdateError(detail);
+          setUpdateStatus('error');
+          judge('bad', 'Update check failed', detail);
+        } else {
+          setUpdateStatus('idle');
+        }
+      } finally {
+        updateBusyRef.current = false;
+      }
+    },
+    [judge],
+  );
+
+  useEffect(() => {
+    let active = true;
+    void getAppInfo()
+      .then((info) => {
+        if (active && info.version) setCurrentVersion(info.version);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (updateStatus !== 'up-to-date') return undefined;
+    const timer = window.setTimeout(() => setUpdateStatus('idle'), 4000);
+    return () => window.clearTimeout(timer);
+  }, [updateStatus]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return undefined;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenUpdateProgress((progress) => {
+      if (active) setUpdateProgress(progress);
+    }).then((stop) => {
+      if (active) unlisten = stop;
+      else stop();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    // Only the hidden/open main window runs background checks so both windows never race.
+    if (!isTauriRuntime() || !autoUpdate) return undefined;
+    let cancelled = false;
+    let initialTimer: number | undefined;
+    let intervalTimer: number | undefined;
+    void getShellWindow().then((label) => {
+      if (cancelled || label !== 'main') return;
+      initialTimer = window.setTimeout(() => void checkForUpdate({ silent: true }), 4000);
+      intervalTimer = window.setInterval(
+        () => void checkForUpdate({ silent: true }),
+        6 * 60 * 60 * 1000,
+      );
+    });
+    return () => {
+      cancelled = true;
+      if (initialTimer !== undefined) window.clearTimeout(initialTimer);
+      if (intervalTimer !== undefined) window.clearInterval(intervalTimer);
+    };
+  }, [autoUpdate, checkForUpdate]);
 
   const finishWelcome = useCallback(() => {
     setWelcoming(false);
@@ -994,6 +1144,15 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setAlwaysAnimate,
       uprightPill,
       setUprightPill,
+      autoUpdate,
+      setAutoUpdate,
+      currentVersion,
+      updateStatus,
+      availableUpdate,
+      updateProgress,
+      updateError,
+      checkForUpdate,
+      installUpdate,
       isNew,
       welcoming,
       finishWelcome,
@@ -1048,6 +1207,15 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setAlwaysAnimate,
       uprightPill,
       setUprightPill,
+      autoUpdate,
+      setAutoUpdate,
+      currentVersion,
+      updateStatus,
+      availableUpdate,
+      updateProgress,
+      updateError,
+      checkForUpdate,
+      installUpdate,
       isNew,
       welcoming,
       finishWelcome,

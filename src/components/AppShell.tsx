@@ -1,6 +1,6 @@
 import { AnimatePresence, animate, motion, useReducedMotionConfig } from 'motion/react';
 import { useEffect } from 'react';
-import { ArrowLeftRight, Inbox, Navigation, Settings, Users } from 'lucide-react';
+import { ArrowLeftRight, Check, Download, Inbox, Navigation, RefreshCw, Settings, Users } from 'lucide-react';
 import { cn } from '../lib/cn';
 import { listenMainShown, startWindowDrag, windowAction } from '../lib/platform';
 import { useShell } from '../lib/useShell';
@@ -61,6 +61,98 @@ function useEntrance(active: boolean) {
  * One solid sheet resting on the window material. The frame around it stays
  * see-through so native glass or Mica shows wherever the OS provides it.
  */
+function UpdateHeaderButton() {
+  const store = useCourierStore();
+  const { updateStatus, availableUpdate, updateProgress, updateError, currentVersion } = store;
+
+  if (updateStatus === 'available' && availableUpdate) {
+    return (
+      <Button
+        small
+        kind="primary"
+        aria-label={`Install update v${availableUpdate.version}`}
+        title={`Download and install Courier v${availableUpdate.version}`}
+        onClick={() => void store.installUpdate()}
+      >
+        <Download size={14} aria-hidden="true" />
+        <span>Update v{availableUpdate.version}</span>
+      </Button>
+    );
+  }
+
+  if (updateStatus === 'downloading' || updateStatus === 'installing') {
+    const pct =
+      updateProgress && updateProgress.total > 0
+        ? Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100))
+        : null;
+    const label =
+      updateStatus === 'installing'
+        ? 'Installing…'
+        : pct !== null
+          ? `Downloading ${pct}%`
+          : 'Downloading…';
+    return (
+      <Button small kind="primary" disabled aria-label={label}>
+        <RefreshCw size={14} aria-hidden="true" className="animate-spin" />
+        <span className="num">{label}</span>
+      </Button>
+    );
+  }
+
+  if (updateStatus === 'checking') {
+    return (
+      <Button small kind="quiet" disabled aria-label="Checking for updates">
+        <RefreshCw size={14} aria-hidden="true" className="animate-spin" />
+        <span>Checking…</span>
+      </Button>
+    );
+  }
+
+  if (updateStatus === 'up-to-date') {
+    return (
+      <Button
+        small
+        kind="quiet"
+        aria-label="Check for updates"
+        title={`Courier v${currentVersion} is up to date`}
+        onClick={() => void store.checkForUpdate()}
+      >
+        <Check size={14} aria-hidden="true" className="text-ok" />
+        <span>Up to date</span>
+      </Button>
+    );
+  }
+
+  if (updateStatus === 'error') {
+    return (
+      <Button
+        small
+        kind="quiet"
+        className="text-red hover:text-red"
+        aria-label="Retry update check"
+        title={updateError ?? 'Update failed'}
+        onClick={() => void (availableUpdate ? store.installUpdate() : store.checkForUpdate())}
+      >
+        <RefreshCw size={14} aria-hidden="true" />
+        <span>Retry update</span>
+      </Button>
+    );
+  }
+
+  return (
+    <Button
+      small
+      kind="quiet"
+      aria-label="Check for updates"
+      title={`Check for updates (v${currentVersion})`}
+      onClick={() => void store.checkForUpdate()}
+    >
+      <RefreshCw size={14} aria-hidden="true" />
+      <span>Update</span>
+    </Button>
+  );
+}
+
 export function AppShell() {
   const store = useCourierStore();
   const shell = useShell();
@@ -93,6 +185,7 @@ export function AppShell() {
           <span className="hidden text-[15px] font-bold tracking-tight [font-stretch:112%] sm:block">Courier</span>
         </div>
         <div className="flex items-center gap-2">
+          <UpdateHeaderButton />
           {store.authUser && (
             <>
               <span className="text-[13px] font-medium text-ink-2">@{store.authUser.username}</span>

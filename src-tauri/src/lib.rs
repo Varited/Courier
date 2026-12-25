@@ -1,4 +1,5 @@
 mod shell;
+mod updater;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -1202,7 +1203,9 @@ pub fn run() {
             save_received_file,
             open_file_location,
             get_file_meta,
-            read_dropped_file
+            read_dropped_file,
+            updater::check_for_update,
+            updater::install_update
         ])
         .setup(|app| {
             set_up(app.handle())?;
