@@ -25,7 +25,7 @@ pub const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// An upload that has not finished by now never will.
 pub const UPLOAD_GRACE_MS: u64 = 6 * 60 * 60 * 1000;
 pub const SWEEP_EVERY: Duration = Duration::from_secs(5 * 60);
-pub const DEFAULT_MAX_FILE_MB: u64 = 250;
+pub const DEFAULT_MAX_FILE_MB: u64 = 1024;
 
 const PIECE: u64 = 1024 * 1024;
 const TAG: u64 = 16;

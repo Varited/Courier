@@ -1,4 +1,5 @@
 export type ThemePreference = 'system' | 'dark' | 'light';
+export type FirewallPreference = 'strict' | 'balanced' | 'off';
 
 export interface Preferences {
   theme: ThemePreference;
@@ -12,6 +13,8 @@ export interface Preferences {
   rememberPillPosition: boolean;
   /** Automatically check for updates and replace the app when idle. */
   autoUpdate: boolean;
+  /** Safety scanner policy for incoming files. */
+  firewallPolicy: FirewallPreference;
   /** Has seen the welcome, or skipped it. */
   onboarded: boolean;
 }
@@ -26,6 +29,7 @@ const DEFAULTS: Preferences = {
   uprightPill: false,
   rememberPillPosition: false,
   autoUpdate: true,
+  firewallPolicy: 'balanced',
   onboarded: false,
 };
 
@@ -40,6 +44,10 @@ export function loadPreferences(): Preferences {
       uprightPill: raw.uprightPill ?? DEFAULTS.uprightPill,
       rememberPillPosition: raw.rememberPillPosition ?? DEFAULTS.rememberPillPosition,
       autoUpdate: raw.autoUpdate ?? DEFAULTS.autoUpdate,
+      firewallPolicy:
+        raw.firewallPolicy === 'strict' || raw.firewallPolicy === 'off'
+          ? raw.firewallPolicy
+          : DEFAULTS.firewallPolicy,
       onboarded: raw.onboarded ?? DEFAULTS.onboarded,
     };
   } catch {

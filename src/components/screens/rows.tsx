@@ -1,7 +1,9 @@
-import { CircleCheck, CircleX, FolderOpen, Undo2, X } from 'lucide-react';
+import { CircleCheck, CircleX, FolderOpen, Play, ShieldAlert, ShieldCheck, Undo2, X } from 'lucide-react';
+import { useState } from 'react';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/model';
 import { openFileLocation } from '../../lib/platform';
+import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { useShell } from '../../lib/useShell';
 import type { TransferState } from '../../lib/transfer/types';
 import { isHeld, isRunning, useCourierStore } from '../../state/courier-store';
@@ -22,16 +24,43 @@ const MISSED: TransferState[] = ['declined', 'failed', 'expired'];
 
 export function InboxRow({ item }: { item: InboxItem }) {
   const store = useCourierStore();
+  const [inspecting, setInspecting] = useState(false);
+  const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
+  const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
-    <div className="flex items-center gap-3 py-3">
-      <Envelope width={40} />
-      <FileSummary name={item.fileName} detail={`${item.from}, ${formatBytes(item.fileSize)}${item.waiting ? ', left while you were away' : ''}`} />
-      <Button small kind="quiet" onClick={() => store.declineIncoming(item)}>
-        Decline
-      </Button>
-      <Button small kind="primary" onClick={() => store.acceptIncoming(item)}>
-        Accept
-      </Button>
+    <div className="py-3">
+      <div className="flex items-center gap-3">
+        <Envelope width={40} />
+        <FileSummary name={item.fileName} detail={`${item.from}, ${formatBytes(item.fileSize)}${item.waiting ? ', left while you were away' : ''}`} />
+        {verdict.level === 'safe' ? (
+          <span className="hidden items-center gap-1 text-[12px] font-medium text-ok sm:flex">
+            <ShieldCheck size={14} aria-hidden="true" /> Safe
+          </span>
+        ) : (
+          <span className={`hidden items-center gap-1 text-[12px] font-medium sm:flex ${blocked ? 'text-red' : 'text-ink'}`}>
+            <ShieldAlert size={14} aria-hidden="true" /> {blocked ? 'Blocked' : 'Check'}
+          </span>
+        )}
+        <Button small kind="quiet" onClick={() => setInspecting((v) => !v)}>
+          {inspecting ? 'Hide' : 'Inspect'}
+        </Button>
+        <Button small kind="quiet" onClick={() => store.declineIncoming(item)}>
+          Decline
+        </Button>
+        <Button small kind="primary" disabled={blocked} onClick={() => store.acceptIncoming(item)}>
+          {blocked ? 'Blocked' : 'Accept'}
+        </Button>
+      </div>
+      {inspecting && (
+        <div className="mt-2 ml-13 rounded-xl bg-raised p-3 text-[13px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
+          <p className="font-semibold text-ink">Pre-flight inspection (file has not been downloaded)</p>
+          <p className="mt-0.5">Category: {verdict.category} · MIME: {item.mimeType || 'unknown'} · Size: {formatBytes(item.fileSize)}</p>
+          <p className="mt-0.5">Firewall policy ({store.firewallPolicy}): <span className={blocked ? 'font-semibold text-red' : verdict.level === 'warn' ? 'font-semibold text-ink' : 'font-semibold text-ok'}>{verdict.level.toUpperCase()}</span></p>
+          {verdict.reasons.map((reason, i) => (
+            <p key={i} className="mt-1 text-red">{reason}</p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -56,6 +85,16 @@ export function TransferRow({ item }: { item: TransferItem }) {
         {item.state === 'completed' && item.path && shell.os !== 'android' && (
           <Button small kind="quiet" onClick={() => void openFileLocation(item.path!)}>
             <FolderOpen size={15} /> Show file
+          </Button>
+        )}
+        {item.swarmId && (
+          <span className="hidden rounded-full bg-hover px-2 py-0.5 text-[11px] font-medium text-ink-2 sm:inline">
+            Swarm
+          </span>
+        )}
+        {!running && !held && item.resumable && (item.state === 'failed' || item.state === 'cancelled') && (
+          <Button small kind="quiet" onClick={() => store.resumeTransfer(item)}>
+            <Play size={14} /> Resume
           </Button>
         )}
         {running ? (

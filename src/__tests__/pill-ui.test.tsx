@@ -123,13 +123,14 @@ describe('sending', () => {
     );
   });
 
-  it('asks who gets a file dropped anywhere else, and says what it left out', async () => {
+  it('stages multiple dropped files as a batch ready to rename, zip, or send', async () => {
     render(<App />);
     const event = drop(window, [new File(['x'], 'one.txt'), new File(['y'], 'two.txt')]);
     expect(event.defaultPrevented).toBe(true);
-    expect(await screen.findByText('one.txt')).toBeInTheDocument();
-    expect(screen.getByText(/the other one was left out/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(await screen.findByDisplayValue('one.txt')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('two.txt')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Zip batch' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send 2 files' })).toBeDisabled();
   });
 
   it('keeps a transfer going when the pill is closed', async () => {
@@ -292,10 +293,10 @@ describe('routes', () => {
     emit('route', { transferId: 't1', route: 'offline' });
     emit('stored', { transferId: 't1', expiresAtMs: Date.now() + 1e8 });
     drop(window, [new File(['x'], 'next.txt')]);
-    expect(await within(pill()).findByText('next.txt')).toBeInTheDocument();
+    expect(await within(pill()).findByDisplayValue('next.txt')).toBeInTheDocument();
     state('accepted');
     state('completed');
-    expect(within(pill()).getByText('next.txt')).toBeInTheDocument();
+    expect(within(pill()).getByDisplayValue('next.txt')).toBeInTheDocument();
   });
 
   it('says they are offline, not that they refused', async () => {

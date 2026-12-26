@@ -67,7 +67,20 @@ jobs:
 
       - name: Build Tauri app
         shell: bash
-        run: npm run tauri:build -- --config "$TAURI_RELEASE_CONFIG" ${{ matrix.build_args }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            for attempt in 1 2 3; do
+              if npm run tauri:build -- --config "$TAURI_RELEASE_CONFIG" ${{ matrix.build_args }}; then
+                exit 0
+              fi
+              echo "macOS DMG bundle attempt $attempt failed; detaching stray disk images and retrying..."
+              hdiutil info | awk '/^\/dev\/disk/ {print $1}' | grep -v '^/dev/disk0$' | grep -v '^/dev/disk1$' | xargs -r -n1 hdiutil detach -force || true
+              sleep 3
+            done
+            exit 1
+          else
+            npm run tauri:build -- --config "$TAURI_RELEASE_CONFIG" ${{ matrix.build_args }}
+          fi
 
       - name: Upload Windows installers
         id: upload-windows

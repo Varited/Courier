@@ -1,12 +1,13 @@
 import { BorderBeam } from 'border-beam';
 import { motion, useReducedMotionConfig } from 'motion/react';
-import { FolderOpen, PanelsTopLeft, RotateCw, X } from 'lucide-react';
-import { createContext, useContext, useRef, type MutableRefObject, type ReactNode } from 'react';
+import { FolderArchive, FolderOpen, PanelsTopLeft, RotateCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { createContext, useContext, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import type { ConnectionPerson } from '../../lib/model';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import { isTauriRuntime, liftPill, openFileLocation, toggleMainWindow } from '../../lib/platform';
 import { useShell } from '../../lib/useShell';
+import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
 import { SlidingNumber } from '../effects/sliding-number';
 import { canStand } from './geometry';
@@ -20,7 +21,6 @@ import {
   Postmark,
   RouteTag,
   Stamp,
-  useFilePicker,
   VerdictMark,
 } from '../ui';
 
@@ -31,10 +31,12 @@ function byPresence(people: ConnectionPerson[]): ConnectionPerson[] {
 
 function PeopleRow({
   selected,
+  selectedList,
   onPick,
   asChoice = false,
 }: {
   selected?: string | null;
+  selectedList?: string[];
   onPick: (username: string) => void;
   asChoice?: boolean;
 }) {
@@ -42,17 +44,17 @@ function PeopleRow({
   const reduceMotion = useReducedMotionConfig();
   return (
     <div
-      role={asChoice ? 'radiogroup' : undefined}
-      aria-label={asChoice ? 'Recipient' : undefined}
+      role={asChoice ? 'group' : undefined}
+      aria-label={asChoice ? 'Recipients' : undefined}
       className="scroll-quiet -mx-4 flex gap-0.5 overflow-x-auto px-4 pb-1 pt-1.5"
     >
       {byPresence(connections).map((person, index) => {
-        const chosen = selected === person.username;
+        const chosen = selectedList ? selectedList.includes(person.username) : selected === person.username;
         return (
           <motion.button
             key={person.id}
             type="button"
-            role={asChoice ? 'radio' : undefined}
+            role={asChoice ? 'checkbox' : undefined}
             aria-checked={asChoice ? chosen : undefined}
             aria-label={`${person.username}, ${person.online ? 'online' : 'offline'}`}
             onClick={() => onPick(person.username)}
@@ -135,15 +137,16 @@ function QuickPanel() {
   const shell = useShell();
   const dialogOpen = useContext(PillDialogContext);
   const recipient = useRef<string | null>(null);
-  const picker = useFilePicker((file) => {
-    if (dialogOpen) dialogOpen.current = false;
-    if (recipient.current) store.sendTo(file, recipient.current);
-    else store.dropFile(file);
-  });
+  const multiInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const choose = (username: string | null) => {
     recipient.current = username;
     if (dialogOpen) dialogOpen.current = true;
-    picker.open();
+    multiInputRef.current?.click();
+  };
+  const chooseFolder = () => {
+    if (dialogOpen) dialogOpen.current = true;
+    folderInputRef.current?.click();
   };
 
   return (
@@ -155,7 +158,10 @@ function QuickPanel() {
       )}
       <div className="flex gap-2">
         <Button small kind="primary" className="flex-1" onClick={() => choose(null)}>
-          Choose file
+          Choose files
+        </Button>
+        <Button small className="!px-2.5" aria-label="Send folder" title="Send a folder as a ZIP" onClick={chooseFolder}>
+          <FolderArchive size={15} />
         </Button>
         {isTauriRuntime() && shell.window !== 'mobile' && (
           <Button small className="flex-1" onClick={() => void toggleMainWindow()}>
@@ -164,7 +170,36 @@ function QuickPanel() {
         )}
         <TurnButton />
       </div>
-      {picker.element}
+      <input
+        ref={multiInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          if (dialogOpen) dialogOpen.current = false;
+          const files = Array.from(event.target.files ?? []).map((file) => ({
+            name: file.name,
+            size: file.size,
+            file,
+          }));
+          if (files.length === 1 && recipient.current) store.sendTo(files[0], recipient.current);
+          else if (files.length > 0) store.dropFiles(files);
+          event.target.value = '';
+        }}
+      />
+      <input
+        ref={folderInputRef}
+        type="file"
+        hidden
+        webkitdirectory=""
+        multiple
+        onChange={(event) => {
+          if (dialogOpen) dialogOpen.current = false;
+          const files = Array.from(event.target.files ?? []);
+          if (files.length > 0) void store.sendFolder(files);
+          event.target.value = '';
+        }}
+      />
     </div>
   );
 }
@@ -189,22 +224,76 @@ function DropView() {
 
 function ComposeView() {
   const store = useCourierStore();
-  const file = store.selectedFile;
-  if (!file) return null;
+  const files = store.selectedFiles;
+  if (files.length === 0) return null;
+  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+  const recipientCount = store.recipients.length;
+  const sendLabel =
+    files.length === 1 && recipientCount <= 1
+      ? 'Send'
+      : recipientCount > 1 && files.length > 1
+        ? `Send ${files.length} × ${recipientCount}`
+        : recipientCount > 1
+          ? `Send to ${recipientCount}`
+          : `Send ${files.length} files`;
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-3">
-        <Envelope width={46} />
-        <FileSummary name={file.name} detail={formatBytes(file.size)} />
-      </div>
-      {!!file.skipped && (
-        <p className="text-[13px] text-ink-2">
-          Courier sends one file at a time, so {file.skipped === 1 ? 'the other one was' : `${file.skipped} others were`}{' '}
+      {files.length === 1 ? (
+        <div className="flex items-center gap-3">
+          <Envelope width={46} />
+          <div className="min-w-0 flex-1 space-y-1">
+            <input
+              aria-label="Rename file before sending"
+              value={files[0].renamedTo ?? files[0].name}
+              onChange={(event) => store.renameSelectedFile(0, event.target.value)}
+              className="w-full rounded-lg bg-raised px-2 py-1 text-[13px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--line)]"
+            />
+            <p className="text-[12px] text-ink-2">{formatBytes(files[0].size)}</p>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[12px] text-ink-2">
+            <span>{files.length} files · {formatBytes(totalBytes)}</span>
+            <button
+              type="button"
+              className="font-medium text-blue hover:underline"
+              onClick={() => void store.zipBatch()}
+            >
+              Zip batch
+            </button>
+          </div>
+          <div className="scroll-quiet max-h-24 space-y-1 overflow-y-auto pr-1">
+            {files.map((f, idx) => (
+              <div key={`${f.name}-${idx}`} className="flex items-center gap-1.5">
+                <input
+                  aria-label={`Rename ${f.name}`}
+                  value={f.renamedTo ?? f.name}
+                  onChange={(event) => store.renameSelectedFile(idx, event.target.value)}
+                  className="min-w-0 flex-1 rounded-md bg-raised px-2 py-0.5 text-[12px] text-ink shadow-[inset_0_0_0_1px_var(--line)]"
+                />
+                <span className="num shrink-0 text-[11px] text-ink-2">{formatBytes(f.size)}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${f.name}`}
+                  onClick={() => store.removeSelectedFile(idx)}
+                  className="rounded p-0.5 text-ink-2 hover:bg-hover hover:text-ink"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {!!files[0].skipped && (
+        <p className="text-[12px] text-ink-2">
+          Courier sends one file at a time, so {files[0].skipped === 1 ? 'the other one was' : `${files[0].skipped} others were`}{' '}
           left out.
         </p>
       )}
       {store.connections.length > 0 ? (
-        <PeopleRow asChoice selected={store.recipient} onPick={store.setRecipient} />
+        <PeopleRow asChoice selectedList={store.recipients} onPick={store.toggleRecipient} />
       ) : (
         <p className="text-ink-2">You have nobody to send to yet. Add someone in Courier first.</p>
       )}
@@ -212,8 +301,8 @@ function ComposeView() {
         <Button small className="flex-1" onClick={store.clearFile}>
           Cancel
         </Button>
-        <Button small kind="primary" className="flex-1" disabled={!store.recipient} onClick={store.startSend}>
-          Send
+        <Button small kind="primary" className="flex-1" disabled={recipientCount === 0} onClick={store.startSend}>
+          {sendLabel}
         </Button>
       </div>
     </div>
@@ -263,8 +352,11 @@ function TransferringView() {
 
 function IncomingView() {
   const store = useCourierStore();
+  const [inspecting, setInspecting] = useState(false);
   const item = store.incoming;
   if (!item) return null;
+  const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
+  const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
     <div className="space-y-3">
       <BorderBeam size="md" borderRadius={16} colorVariant="sunset" duration={2.4}>
@@ -273,16 +365,40 @@ function IncomingView() {
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] text-ink-2">{item.from} {item.waiting ? 'left you this' : 'is sending'}</span>
             <span className="block truncate font-semibold">{item.fileName}</span>
-            <span className="block text-[13px] text-ink-2">{formatBytes(item.fileSize)}</span>
+            <span className="flex items-center gap-1.5 text-[12px] text-ink-2">
+              <span>{formatBytes(item.fileSize)}</span>
+              {verdict.level === 'safe' ? (
+                <span className="inline-flex items-center gap-0.5 text-ok">
+                  <ShieldCheck size={12} /> Safe
+                </span>
+              ) : (
+                <span className={cn('inline-flex items-center gap-0.5 font-medium', blocked ? 'text-red' : 'text-ink')}>
+                  <ShieldAlert size={12} /> {blocked ? 'Blocked' : 'Check'}
+                </span>
+              )}
+            </span>
           </span>
         </div>
       </BorderBeam>
+      {inspecting && (
+        <div className="rounded-xl bg-raised p-2.5 text-[12px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
+          <p className="font-semibold text-ink">Pre-flight inspection (not downloaded)</p>
+          <p className="mt-0.5">Type: {verdict.category} · MIME: {item.mimeType || 'unknown'}</p>
+          <p className="mt-0.5">Firewall ({store.firewallPolicy}): {verdict.level.toUpperCase()}</p>
+          {verdict.reasons.map((r, i) => (
+            <p key={i} className="mt-1 text-red">{r}</p>
+          ))}
+        </div>
+      )}
       <div className="flex gap-2">
+        <Button small kind="quiet" onClick={() => setInspecting((v) => !v)}>
+          {inspecting ? 'Hide' : 'Inspect'}
+        </Button>
         <Button small className="flex-1" onClick={() => store.declineIncoming()}>
           Decline
         </Button>
-        <Button small kind="primary" className="flex-1" onClick={() => store.acceptIncoming()}>
-          Accept
+        <Button small kind="primary" className="flex-1" disabled={blocked} onClick={() => store.acceptIncoming()}>
+          {blocked ? 'Blocked' : 'Accept'}
         </Button>
       </div>
     </div>

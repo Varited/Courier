@@ -45,7 +45,13 @@ import {
 import { formatBytes } from '../lib/format';
 import { detectUserLocation, isValidLocation, type UserLocation } from '../lib/location';
 import { play, setSoundEnabled } from '../lib/sound';
-import { loadPreferences, savePreferences, type ThemePreference } from '../lib/prefs';
+import { loadPreferences, savePreferences, type FirewallPreference, type ThemePreference } from '../lib/prefs';
+import {
+  buildZipFromFiles,
+  scanFileMetadata,
+  shouldBlockIncoming,
+  withRenamedFile,
+} from '../lib/transfer';
 import type { UpdateInfo, UpdateProgress, UpdateStatus } from '../lib/updater';
 import {
   createLiveTransferController,
@@ -104,8 +110,11 @@ interface CourierStoreValue {
   dragActive: boolean;
   setDragActive: (active: boolean) => void;
   selectedFile: SelectedFile | null;
+  selectedFiles: SelectedFile[];
   recipient: string | null;
+  recipients: string[];
   setRecipient: (username: string | null) => void;
+  toggleRecipient: (username: string) => void;
   connections: ConnectionPerson[];
   inbox: InboxItem[];
   transfers: TransferItem[];
@@ -115,15 +124,24 @@ interface CourierStoreValue {
   settledTransfer: TransferItem | null;
   theme: ThemePreference;
   setTheme: (theme: ThemePreference) => void;
+  firewallPolicy: FirewallPreference;
+  setFirewallPolicy: (policy: FirewallPreference) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (enabled: boolean) => void;
   usernameQuery: string;
   setUsernameQuery: (value: string) => void;
   dropFile: (file: SelectedFile) => void;
+  dropFiles: (files: SelectedFile[]) => void;
+  renameSelectedFile: (index: number, name: string) => void;
+  removeSelectedFile: (index: number) => void;
+  zipBatch: () => Promise<void>;
+  sendFolder: (files: File[], folderName?: string) => Promise<void>;
   clearFile: () => void;
   startSend: () => void;
   /** Sends straight to someone, skipping the recipient step. */
-  sendTo: (file: SelectedFile, username: string) => void;
+  sendTo: (file: SelectedFile, username: string, swarmId?: string) => void;
+  /** Retries an interrupted outgoing transfer from its cached source. */
+  resumeTransfer: (item: TransferItem) => void;
   notice: Notice | null;
   cancelTransfer: () => void;
   /** Deletes a file that still waits for its recipient. */
@@ -219,8 +237,19 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [screen, setScreen] = useState<Screen>('Home');
   const [pillMode, setPillMode] = useState<PillMode>('idle');
   const [dragActive, setDragActive] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<SelectedFile | null>(null);
-  const [recipient, setRecipient] = useState<string | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<SelectedFile[]>([]);
+  const selectedFile = selectedFiles[0] ?? null;
+  const [recipients, setRecipients] = useState<string[]>([]);
+  const recipient = recipients[0] ?? null;
+  const setRecipient = useCallback((username: string | null) => {
+    setRecipients(username ? [username] : []);
+  }, []);
+  const toggleRecipient = useCallback((username: string) => {
+    setRecipients((current) =>
+      current.includes(username) ? current.filter((u) => u !== username) : [...current, username],
+    );
+  }, []);
+  const resumeSourcesRef = useRef<Map<string, SelectedFile>>(new Map());
   const [connections, setConnections] = useState<ConnectionPerson[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
@@ -236,6 +265,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     uprightPill,
     rememberPillPosition,
     autoUpdate,
+    firewallPolicy,
   } = prefs;
   const [myLocation, setMyLocation] = useState<UserLocation | null>(null);
   const [currentVersion, setCurrentVersion] = useState('0.1.0');
@@ -322,7 +352,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     (transferId: string) => {
       const item = transfersRef.current.find((entry) => entry.id === transferId);
       setSettledId(transferId);
-      if (!settle('delivered', transferId)) setSelectedFile(null);
+      if (!settle('delivered', transferId)) setSelectedFiles([]);
       judge(
         'good',
         item?.direction === 'incoming' ? 'Received' : 'Delivered',
@@ -638,6 +668,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   );
 
   const setAutoUpdate = useCallback((enabled: boolean) => updatePrefs({ autoUpdate: enabled }), [updatePrefs]);
+  const setFirewallPolicy = useCallback(
+    (policy: FirewallPreference) => updatePrefs({ firewallPolicy: policy }),
+    [updatePrefs],
+  );
 
   const installUpdate = useCallback(async () => {
     const info = availableUpdate;
@@ -786,28 +820,93 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     return () => media?.removeEventListener?.('change', onChange);
   }, [theme]);
 
-  const dropFile = useCallback(
-    (file: SelectedFile) => {
+  const dropFiles = useCallback(
+    (files: SelectedFile[]) => {
+      if (files.length === 0) return;
       setDragActive(false);
       if (!authUser) {
         // Nobody to send it to yet. Open, the pill asks them to sign in.
         setPillMode('expanded');
         return;
       }
-      setSelectedFile(file);
-      setRecipient(null);
+      setSelectedFiles(files);
+      setRecipients([]);
       setPillMode('compose');
     },
     [authUser],
   );
 
+  const dropFile = useCallback(
+    (file: SelectedFile) => {
+      dropFiles([file]);
+    },
+    [dropFiles],
+  );
+
+  const renameSelectedFile = useCallback((index: number, newName: string) => {
+    setSelectedFiles((current) =>
+      current.map((entry, idx) => (idx === index ? { ...entry, renamedTo: newName } : entry)),
+    );
+  }, []);
+
+  const removeSelectedFile = useCallback((index: number) => {
+    setSelectedFiles((current) => {
+      const next = current.filter((_, idx) => idx !== index);
+      if (next.length === 0) setPillMode(incoming ? 'incoming' : 'idle');
+      return next;
+    });
+  }, [incoming]);
+
+  const zipBatch = useCallback(async () => {
+    const entries = selectedFiles
+      .filter((entry): entry is SelectedFile & { file: BinarySource } => Boolean(entry.file))
+      .map((entry) => ({
+        path: entry.renamedTo?.trim() ? entry.renamedTo.trim() : entry.name,
+        source: entry.file,
+      }));
+    if (entries.length === 0) return;
+    try {
+      const zipped = await buildZipFromFiles(entries, 'courier-batch.zip');
+      setSelectedFiles([{ name: zipped.name, size: zipped.size, file: zipped }]);
+    } catch (err) {
+      showNotice('Could not zip files', errorMessage(err, 'Try sending them individually.'));
+    }
+  }, [selectedFiles, showNotice]);
+
+  const sendFolder = useCallback(
+    async (files: File[], folderName = 'folder') => {
+      if (files.length === 0) return;
+      const entries = files.map((file) => {
+        const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        return {
+          path: rel,
+          source: {
+            name: file.name,
+            size: file.size,
+            type: file.type,
+            slice: (start: number, end: number) => file.slice(start, end),
+          },
+        };
+      });
+      const firstRoot = entries[0]?.path.split('/')[0];
+      const base = firstRoot || folderName;
+      try {
+        const zipped = await buildZipFromFiles(entries, `${base}.zip`);
+        dropFiles([{ name: zipped.name, size: zipped.size, file: zipped }]);
+      } catch (err) {
+        showNotice('Could not archive folder', errorMessage(err, 'Check that the folder is readable.'));
+      }
+    },
+    [dropFiles, showNotice],
+  );
+
   const clearFile = useCallback(() => {
-    setSelectedFile(null);
-    setRecipient(null);
+    setSelectedFiles([]);
+    setRecipients([]);
     setPillMode(incoming ? 'incoming' : 'idle');
   }, [incoming]);
 
-  const sendTo = useCallback((selected: SelectedFile, username: string) => {
+  const sendTo = useCallback((selected: SelectedFile, username: string, swarmId?: string) => {
     const person = connections.find((entry) => entry.username === username);
     const controller = liveRef.current?.controller;
     setDragActive(false);
@@ -818,15 +917,17 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       showNotice('Not sent', 'Courier could not read that file. Drop it again or choose it from disk.');
       return;
     }
-    const source: BinarySource = {
+    const rawSource: BinarySource = {
       name: file.name,
       size: file.size,
       type: file.type,
       slice: (start, end) => file.slice(start, end),
     };
+    const source = selected.renamedTo ? withRenamedFile(rawSource, selected.renamedTo) : rawSource;
     void controller
       .initiateTransfer({ toUserId: person.id, file: source })
       .then((snap) => {
+        resumeSourcesRef.current.set(snap.transferId, { ...selected, name: source.name, file: source });
         setTransfers((current) => [
           {
             id: snap.transferId,
@@ -837,12 +938,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
             state: snap.state,
             route: snap.route,
             bytesTransferred: snap.bytesTransferred,
+            swarmId,
+            resumable: true,
           },
           ...current,
         ]);
         setPillMode('transferring');
-        setSelectedFile(null);
-        setRecipient(null);
+        setSelectedFiles([]);
+        setRecipients([]);
       })
       .catch((err) => {
         console.warn('[courier] failed to start transfer:', err);
@@ -851,8 +954,31 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   }, [connections, showNotice]);
 
   const startSend = useCallback(() => {
-    if (selectedFile && recipient) sendTo(selectedFile, recipient);
-  }, [recipient, selectedFile, sendTo]);
+    if (selectedFiles.length === 0 || recipients.length === 0) return;
+    const filesToSend = [...selectedFiles];
+    const targetUsers = [...recipients];
+    const batchSwarmId =
+      targetUsers.length > 1
+        ? `swm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+        : undefined;
+    for (const file of filesToSend) {
+      for (const user of targetUsers) {
+        sendTo(file, user, batchSwarmId);
+      }
+    }
+  }, [recipients, selectedFiles, sendTo]);
+
+  const resumeTransfer = useCallback(
+    (item: TransferItem) => {
+      const saved = resumeSourcesRef.current.get(item.id);
+      if (!saved || !saved.file) {
+        showNotice('Cannot resume', 'Re-select the original file to resume this transfer.');
+        return;
+      }
+      sendTo(saved, item.peer, item.swarmId);
+    },
+    [sendTo, showNotice],
+  );
 
   const cancelTransfer = useCallback(() => {
     const active = transfers.find(isRunning);
@@ -866,8 +992,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
           : item,
       ),
     );
-    setSelectedFile(null);
-    setRecipient(null);
+    setSelectedFiles([]);
+    setRecipients([]);
     setPillMode(incoming ? 'incoming' : 'idle');
   }, [incoming, transfers]);
 
@@ -883,6 +1009,14 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       const accepted = item ?? incoming;
       const controller = liveRef.current?.controller;
       if (!accepted || !controller) return;
+      const verdict = scanFileMetadata(accepted.fileName, accepted.fileSize, accepted.mimeType);
+      if (shouldBlockIncoming(verdict, firewallPolicy)) {
+        showNotice(
+          'Blocked by firewall',
+          verdict.reasons[0] ?? `${accepted.fileName} was blocked by your ${firewallPolicy} firewall policy.`,
+        );
+        return;
+      }
       setInbox((current) => current.filter((entry) => entry.id !== accepted.id));
       setIncoming((current) => (current?.id === accepted.id ? null : current));
       void controller.acceptTransfer(accepted.id).catch((err) => {
@@ -903,7 +1037,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       ]);
       setPillMode('transferring');
     },
-    [incoming],
+    [firewallPolicy, incoming, showNotice],
   );
 
   const declineIncoming = useCallback(
@@ -929,8 +1063,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     setFoundUser(null);
     setLookupError(null);
     setUsernameQuery('');
-    setSelectedFile(null);
-    setRecipient(null);
+    setSelectedFiles([]);
+    setRecipients([]);
+    resumeSourcesRef.current.clear();
     setPillMode('idle');
   }, []);
 
@@ -1154,8 +1289,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       dragActive,
       setDragActive,
       selectedFile,
+      selectedFiles,
       recipient,
+      recipients,
       setRecipient,
+      toggleRecipient,
       connections,
       inbox,
       transfers,
@@ -1164,14 +1302,22 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       settledTransfer,
       theme,
       setTheme,
+      firewallPolicy,
+      setFirewallPolicy,
       notificationsEnabled,
       setNotificationsEnabled,
       usernameQuery,
       setUsernameQuery,
       dropFile,
+      dropFiles,
+      renameSelectedFile,
+      removeSelectedFile,
+      zipBatch,
+      sendFolder,
       clearFile,
       startSend,
       sendTo,
+      resumeTransfer,
       notice,
       cancelTransfer,
       takeBack,
@@ -1222,7 +1368,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       pillMode,
       dragActive,
       selectedFile,
+      selectedFiles,
       recipient,
+      recipients,
+      setRecipient,
+      toggleRecipient,
       connections,
       inbox,
       transfers,
@@ -1231,13 +1381,21 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       settledTransfer,
       theme,
       setTheme,
+      firewallPolicy,
+      setFirewallPolicy,
       notificationsEnabled,
       setNotificationsEnabled,
       usernameQuery,
       dropFile,
+      dropFiles,
+      renameSelectedFile,
+      removeSelectedFile,
+      zipBatch,
+      sendFolder,
       clearFile,
       startSend,
       sendTo,
+      resumeTransfer,
       notice,
       cancelTransfer,
       takeBack,

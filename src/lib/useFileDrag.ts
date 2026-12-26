@@ -6,7 +6,12 @@ import { bridgeNativeDrops, readBrowserDrop } from './platform';
 const carriesFiles = (event: DragEvent) =>
   Array.from(event.dataTransfer?.types ?? []).includes('Files');
 
-/** The one file Courier will send from a drop, noting how many it leaves out. */
+/** All files dropped at once, supporting batch sending. */
+export function pickFiles(event: { dataTransfer?: DataTransfer | null }): SelectedFile[] {
+  return readBrowserDrop(event);
+}
+
+/** The first file Courier will send from a drop, noting how many it leaves out. */
 export function pickFile(event: { dataTransfer?: DataTransfer | null }): SelectedFile | null {
   const files = readBrowserDrop(event);
   if (!files[0]) return null;
@@ -14,11 +19,11 @@ export function pickFile(event: { dataTransfer?: DataTransfer | null }): Selecte
 }
 
 /**
- * Window-wide file dragging. A file dropped anywhere that nobody claimed is
- * staged in the pill, and never makes the webview navigate to it.
+ * Window-wide file dragging. Files dropped anywhere that nobody claimed are
+ * staged in the pill (supporting multi-file batches), and never navigate the webview.
  */
 export function useFileDrag(): void {
-  const { dropFile, setDragActive } = useCourierStore();
+  const { dropFiles, setDragActive } = useCourierStore();
 
   useEffect(() => {
     let stopped = false;
@@ -53,8 +58,8 @@ export function useFileDrag(): void {
       event.preventDefault();
       window.clearTimeout(leaving);
       setDragActive(false);
-      const file = pickFile(event);
-      if (file) dropFile(file);
+      const files = pickFiles(event);
+      if (files.length > 0) dropFiles(files);
     };
     window.addEventListener('dragenter', onOver);
     window.addEventListener('dragover', onOver);
@@ -67,5 +72,5 @@ export function useFileDrag(): void {
       window.removeEventListener('dragleave', onLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [dropFile, setDragActive]);
+  }, [dropFiles, setDragActive]);
 }

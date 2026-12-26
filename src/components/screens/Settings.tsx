@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { getLaunchAtLogin, platformDeviceLabel, setLaunchAtLogin } from '../../lib/platform';
-import type { ThemePreference } from '../../lib/prefs';
+import type { FirewallPreference, ThemePreference } from '../../lib/prefs';
 import { useShell } from '../../lib/useShell';
 import { useCourierStore } from '../../state/courier-store';
 import { Button, Row, Switch } from '../ui';
@@ -13,6 +13,12 @@ const THEMES: { value: ThemePreference; label: string }[] = [
   { value: 'system', label: 'Match system' },
   { value: 'light', label: 'Day' },
   { value: 'dark', label: 'Night' },
+];
+
+const FIREWALL_POLICIES: { value: FirewallPreference; label: string }[] = [
+  { value: 'strict', label: 'Strict' },
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'off', label: 'Off' },
 ];
 
 function Devices() {
@@ -206,6 +212,38 @@ export function SettingsScreen() {
                     : 'Check for updates'}
             </Button>
           )}
+        </Row>
+      </Group>
+
+      <Group title="Security">
+        <Row
+          label="File firewall"
+          detail="Blocks spoofed extensions, hidden bidi tricks, executable header mismatches, and ZIP bombs (max 1 GB offline)"
+        >
+          <div role="radiogroup" aria-label="File firewall" className="flex rounded-[10px] bg-hover p-0.5">
+            {FIREWALL_POLICIES.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={store.firewallPolicy === value}
+                onClick={() => store.setFirewallPolicy(value)}
+                className={cn(
+                  'relative h-8 rounded-[8px] px-3 text-[13px] font-medium',
+                  store.firewallPolicy === value ? 'text-ink' : 'text-ink-2 hover:text-ink',
+                )}
+              >
+                {store.firewallPolicy === value && (
+                  <motion.span
+                    layoutId="firewall-choice"
+                    className="absolute inset-0 rounded-[8px] bg-raised shadow-[0_1px_3px_rgba(10,20,40,0.2)]"
+                    transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  />
+                )}
+                <span className="relative">{label}</span>
+              </button>
+            ))}
+          </div>
         </Row>
       </Group>
 

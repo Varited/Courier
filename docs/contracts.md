@@ -80,7 +80,7 @@ File drops: the UI always handles DOM `drop` events. On macOS and Windows the we
 - `GET /rtc/ice-servers` → `200 { ice_servers: [{ urls: string | string[], username?: string, credential?: string }], ttl_seconds?: number }` *(requires auth)*
 - `PUT /device-keys` → `{ public_key }` → `200 { key_id }` *(this device's public key for offline delivery; see below)*
 - `GET /users/:id/device-keys` → `200 { keys: [{ key_id, public_key }] }` *(connected, unblocked users only)*
-- `POST /offline` → `{ transfer_id, to_user, file_name, file_size, mime_type?, sealed_size, sealed_keys: SealedKey[] }` → `201 { upload_url, expires_at_ms }` *(`413` over the size limit, `503` when no storage is set up)*
+- `POST /offline` → `{ transfer_id, to_user, file_name, file_size, mime_type?, sealed_size, sealed_keys: SealedKey[] }` → `201 { upload_url, expires_at_ms }` *(`413` over the size limit — default 1024 MiB / 1 GiB, configurable via `OFFLINE_MAX_FILE_MB` — `503` when no storage is set up)*
 - `POST /offline/:id/complete` → `200 { expires_at_ms }` *(sender only, once the upload is done; the server checks the stored size and tells the recipient)*
 - `GET /offline/:id` → `200 { download_url, file_size, sealed_size, sealed_keys }` *(recipient only; `410` once expired)*
 - `GET /transfers` → `200 { transfers: TransferRecord[] }` *(authenticated user's sent/received transfers)*
@@ -121,10 +121,18 @@ Encryption happens on the devices. Storage and database only ever hold ciphertex
 
 ### DataChannel Wire Framing (Direct P2P)
 Ordered binary `RTCDataChannel` (`courier-transfer`, `binaryType = "arraybuffer"`), chunk size `16 KiB`–`64 KiB` (default `16 KiB`):
-- JSON meta frame: `{ type: "meta", transferId, name, size, mimeType, totalChunks, chunkSize, checksumSha256? }`
+- JSON meta frame: `{ type: "meta", transferId, name, size, mimeType, totalChunks, chunkSize, checksumSha256?, resumeFromChunk?, swarmId? }`
 - Binary chunk frame: `[4-byte uint32 BE chunkIndex][raw chunk bytes]`
 - JSON EOF frame: `{ type: "eof", transferId, totalChunks, totalBytes, checksumSha256? }`
 - JSON ack frame (receiver → sender): `{ type: "ack", transferId, ok: boolean, checksumSha256?, error? }`
+
+Optional client-side transfer capabilities (zero breaking changes to wire compatibility):
+- **Rename on send:** editable destination filename sanitized before transfer creation.
+- **Batch & bulk send:** multi-file batches and multi-recipient sends sharing an optional `swarmId`.
+- **Resumable checkpoints:** `courier.resume.v1` chunk checkpoints with `resumeFromChunk` continuation.
+- **File Firewall & Pre-flight Inspector:** client-side extension, double-extension, RLO spoof, magic-byte, and ZIP central-directory inspection (`strict | balanced | off`, default `balanced`).
+- **Folders & ZIPs:** pure-TS PKZIP archive creation (`STORE` + CRC-32) for folder/multi-file sends.
+- **Peer-assisted chunk exchange:** rarest-first `SwarmCoordinator` distributing chunks across recipients to offload the sender.
 
 ---
 

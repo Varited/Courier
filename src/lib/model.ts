@@ -19,6 +19,7 @@ export interface InboxItem {
   fileSize: number;
   route: TransferRoute;
   waiting: boolean;
+  mimeType?: string;
 }
 
 export interface TransferItem {
@@ -37,14 +38,20 @@ export interface TransferItem {
   etaSeconds?: number | null;
   /** Human-readable diagnostic preserved when a transfer stops. */
   error?: string;
+  /** Shared group id for bulk sends eligible for peer-assisted chunk exchange. */
+  swarmId?: string;
+  /** True when this stopped transfer has a saved source or checkpoint to resume from. */
+  resumable?: boolean;
 }
 
 export interface SelectedFile {
   name: string;
   size: number;
   path?: string;
+  /** Optional custom filename chosen by the sender before hitting Send. */
+  renamedTo?: string;
   /** Real browser `File` backing this selection. Sends need it. */
   file?: BinarySource;
-  /** How many other files came in the same drop. Courier sends one at a time. */
+  /** How many other files came in the same drop. */
   skipped?: number;
 }
