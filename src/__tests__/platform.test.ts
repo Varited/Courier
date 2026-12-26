@@ -25,9 +25,23 @@ describe('platform helper (browser fallback)', () => {
 
   it('falls back to a desktop platform label in the browser', async () => {
     const platform = await getHostPlatform();
-    expect(['macos', 'windows', 'linux', 'browser']).toContain(platform);
+    expect(['macos', 'windows', 'linux', 'android', 'browser']).toContain(platform);
     expect(platformDeviceLabel('windows')).toBe('This PC');
     expect(platformDeviceLabel('linux')).toBe('This Linux device');
+    expect(platformDeviceLabel('android')).toBe('This phone');
     expect(detectBrowserPlatform()).toBeTruthy();
+  });
+
+  it('identifies Android user agents before Linux', () => {
+    const original = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Mobile Safari/537.36',
+      configurable: true,
+    });
+    try {
+      expect(detectBrowserPlatform()).toBe('android');
+    } finally {
+      if (original) Object.defineProperty(navigator, 'userAgent', original);
+    }
   });
 });

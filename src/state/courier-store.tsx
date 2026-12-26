@@ -26,6 +26,7 @@ import {
 import {
   broadcastSync,
   checkForUpdate as checkForUpdatePlatform,
+  detectBrowserPlatform,
   getAppInfo,
   getHostPlatform,
   getShellWindow,
@@ -252,7 +253,9 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const [wasSignedIn] = useState(hasSession);
   const isNew = !prefs.onboarded && !wasSignedIn;
   // On the desktop the welcome has a window of its own, and only that shows it.
-  const [welcoming, setWelcoming] = useState(isNew && !isTauriRuntime());
+  const [welcoming, setWelcoming] = useState(
+    isNew && (!isTauriRuntime() || detectBrowserPlatform() === 'android'),
+  );
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   const notificationsRef = useRef(notificationsEnabled);
   notificationsRef.current = notificationsEnabled;
@@ -642,10 +645,11 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     updateBusyRef.current = true;
     setUpdateError(null);
     setUpdateProgress(null);
-    setUpdateStatus(isTauriRuntime() ? 'downloading' : 'installing');
+    const inPlace = isTauriRuntime() && detectBrowserPlatform() !== 'android';
+    setUpdateStatus(inPlace ? 'downloading' : 'installing');
     try {
       await installUpdatePlatform(info);
-      setUpdateStatus(isTauriRuntime() ? 'installing' : 'available');
+      setUpdateStatus(inPlace ? 'installing' : 'available');
     } catch (err) {
       const detail = errorMessage(err, 'Could not install the update.');
       setUpdateError(detail);
@@ -673,11 +677,13 @@ export function CourierProvider({ children }: { children: ReactNode }) {
         setAvailableUpdate(next);
         setUpdateStatus('available');
 
-        // Auto-install only inside the desktop app when no transfer is active.
+        // Auto-install only on desktop inside Tauri when no transfer is active.
+        // Android opens the APK release link when the user taps the update button.
         if (
           silent &&
           isTauriRuntime() &&
           autoUpdateRef.current &&
+          (await getHostPlatform()) !== 'android' &&
           !transfersRef.current.some(isRunning)
         ) {
           setUpdateStatus('downloading');
@@ -744,7 +750,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     };
     const onFocus = () => runCheck();
     void getShellWindow().then((label) => {
-      if (cancelled || label !== 'main') return;
+      if (cancelled || (label !== 'main' && label !== 'mobile')) return;
       initialTimer = window.setTimeout(runCheck, 800);
       intervalTimer = window.setInterval(runCheck, 5 * 60 * 1000);
       window.addEventListener('focus', onFocus);
@@ -763,7 +769,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   }, [updatePrefs]);
 
   const replayWelcome = useCallback(() => {
-    if (isTauriRuntime()) {
+    if (isTauriRuntime() && detectBrowserPlatform() !== 'android') {
       void openWelcomeWindow().catch(() => undefined);
       return;
     }

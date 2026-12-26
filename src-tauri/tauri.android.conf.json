@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Courier",
+        "url": "index.html",
+        "visible": true,
+        "decorations": true,
+        "transparent": false,
+        "shadow": false,
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "bundle": {
+    "android": {
+      "minSdkVersion": 24
+    }
+  }
+}

@@ -24,9 +24,9 @@ export interface FileMeta {
   size: number;
 }
 
-/** `welcome` is the see-through window the first run plays in. */
-export type ShellWindow = 'browser' | 'pill' | 'main' | 'welcome';
-export type HostPlatform = 'macos' | 'windows' | 'linux' | 'browser';
+/** `welcome` is the see-through window the first run plays in; `mobile` is the single Android/iOS activity. */
+export type ShellWindow = 'browser' | 'pill' | 'main' | 'welcome' | 'mobile';
+export type HostPlatform = 'macos' | 'windows' | 'linux' | 'android' | 'browser';
 
 export interface DroppedFile {
   name: string;
@@ -56,6 +56,7 @@ export async function getAppInfo(): Promise<AppInfo> {
 export function detectBrowserPlatform(): HostPlatform {
   if (typeof navigator === 'undefined') return 'browser';
   const value = `${navigator.userAgent} ${navigator.platform}`.toLowerCase();
+  if (value.includes('android')) return 'android';
   if (value.includes('mac')) return 'macos';
   if (value.includes('win')) return 'windows';
   if (value.includes('linux')) return 'linux';
@@ -65,7 +66,12 @@ export function detectBrowserPlatform(): HostPlatform {
 export async function getHostPlatform(): Promise<HostPlatform> {
   if (isTauriRuntime()) {
     const platform = await invoke<string>('get_platform');
-    if (platform === 'macos' || platform === 'windows' || platform === 'linux') {
+    if (
+      platform === 'macos' ||
+      platform === 'windows' ||
+      platform === 'linux' ||
+      platform === 'android'
+    ) {
       return platform;
     }
   }
@@ -76,11 +82,14 @@ export function platformDeviceLabel(platform: HostPlatform): string {
   if (platform === 'macos') return 'This Mac';
   if (platform === 'windows') return 'This PC';
   if (platform === 'linux') return 'This Linux device';
+  if (platform === 'android') return 'This phone';
   return 'This device';
 }
 
 export async function getShellWindow(): Promise<ShellWindow> {
   if (!isTauriRuntime()) return 'browser';
+  const platform = await getHostPlatform();
+  if (platform === 'android') return 'mobile';
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   const { label } = getCurrentWindow();
   return label === 'pill' || label === 'welcome' ? label : 'main';
@@ -216,7 +225,7 @@ export async function shapePillGlass(shape: PillGlassShape): Promise<void> {
 }
 
 /** How the pill sits on screen. See `docs/contracts.md`. */
-export type PillStyle = 'notch' | 'glass' | 'taskbar' | 'floating';
+export type PillStyle = 'notch' | 'glass' | 'taskbar' | 'floating' | 'mobile';
 
 /** What the OS paints behind the web content, if anything. */
 export type ShellMaterial = 'liquid-glass' | 'vibrancy' | 'mica' | 'none';
@@ -239,11 +248,11 @@ export interface ShellInfo {
   };
 }
 
-const PILL_STYLES: PillStyle[] = ['notch', 'glass', 'taskbar', 'floating'];
+const PILL_STYLES: PillStyle[] = ['notch', 'glass', 'taskbar', 'floating', 'mobile'];
 
 /**
- * Browsers cannot see a notch, so Macs get the notch island and everyone else
- * the floating pill. `?pill=notch|glass|taskbar|floating` previews the other shells.
+ * Browsers cannot see a notch, so Macs get the notch island, Android gets the
+ * mobile pill, and everyone else the floating pill. `?pill=...` previews the other shells.
  */
 export function browserShellInfo(
   os: HostPlatform = detectBrowserPlatform(),
@@ -251,7 +260,13 @@ export function browserShellInfo(
 ): ShellInfo {
   const requested = new URLSearchParams(search).get('pill') as PillStyle | null;
   const style =
-    requested && PILL_STYLES.includes(requested) ? requested : os === 'macos' ? 'notch' : 'floating';
+    requested && PILL_STYLES.includes(requested)
+      ? requested
+      : os === 'macos'
+        ? 'notch'
+        : os === 'android'
+          ? 'mobile'
+          : 'floating';
   return {
     os,
     material: 'none',
@@ -261,7 +276,7 @@ export function browserShellInfo(
       notchWidth: style === 'notch' ? 172 : 0,
       notchHeight: style === 'notch' ? 34 : 0,
       dockHeight: style === 'taskbar' ? 48 : 0,
-      anchor: style === 'taskbar' ? 'bottom' : 'top',
+      anchor: style === 'taskbar' || style === 'mobile' ? 'bottom' : 'top',
       side: 'center',
     },
   };
@@ -314,8 +329,9 @@ export async function setNativeTheme(theme: 'system' | 'dark' | 'light'): Promis
 /** Shows an OS notification. In a browser this needs permission already granted. */
 export async function notify(title: string, body: string): Promise<void> {
   if (isTauriRuntime()) {
-    // Both windows run the store; only the always-present pill speaks up.
-    if ((await getShellWindow()) === 'pill') await invoke('notify', { title, body });
+    // Desktop runs the store in both windows (only pill speaks up); mobile has one window.
+    const win = await getShellWindow();
+    if (win === 'pill' || win === 'mobile') await invoke('notify', { title, body });
     return;
   }
   if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
@@ -330,9 +346,10 @@ export async function requestNotificationAccess(): Promise<void> {
   }
 }
 
-/** `null` when the platform has no launch-at-login setting (browsers). */
+/** `null` when the platform has no launch-at-login setting (browsers / mobile). */
 export async function getLaunchAtLogin(): Promise<boolean | null> {
   if (!isTauriRuntime()) return null;
+  if ((await getHostPlatform()) === 'android') return null;
   return invoke<boolean>('get_launch_at_login');
 }
 
@@ -412,6 +429,12 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
  */
 export async function installUpdate(update: UpdateInfo): Promise<void> {
   if (isTauriRuntime()) {
+    if ((await getHostPlatform()) === 'android') {
+      if (typeof window !== 'undefined') {
+        window.open(update.downloadUrl || update.releaseUrl, '_blank', 'noopener,noreferrer');
+      }
+      return;
+    }
     await invoke('install_update', { update });
     return;
   }
@@ -457,7 +480,7 @@ async function openDroppedFile(path: string): Promise<BinarySource> {
  * drops to the webview (`dragDropEnabled: false`) and this never fires.
  */
 export async function bridgeNativeDrops(): Promise<() => void> {
-  if (!isTauriRuntime()) return () => {};
+  if (!isTauriRuntime() || detectBrowserPlatform() === 'android') return () => {};
   const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   let over: Element | null = null;
 

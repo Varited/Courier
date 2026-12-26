@@ -74,6 +74,20 @@ describe('updater version comparison and asset selection', () => {
     expect(pickPlatformAsset(sampleRelease.assets, 'windows')?.name).toBe('Courier_0.2.1_x64-setup.exe');
     expect(pickPlatformAsset(sampleRelease.assets, 'macos')?.name).toBe('Courier_0.2.1_universal.dmg');
     expect(pickPlatformAsset(sampleRelease.assets, 'linux')?.name).toBe('Courier_0.2.1_amd64.AppImage');
+    expect(
+      pickPlatformAsset(
+        [
+          ...sampleRelease.assets,
+          {
+            name: 'Courier_0.2.1_universal.apk',
+            browser_download_url: 'https://github.com/Varited/Courier/releases/download/v0.2.1/Courier_0.2.1_universal.apk',
+            size: 12000000,
+            digest: null,
+          },
+        ],
+        'android',
+      )?.name,
+    ).toBe('Courier_0.2.1_universal.apk');
   });
 
   it('parses a newer release and strips the sha256 prefix', () => {

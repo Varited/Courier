@@ -6,6 +6,19 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod taskbar;
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+mod mobile;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use mobile::run;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod desktop {
+    #[cfg(target_os = "macos")]
+    use crate::macos;
+    #[cfg(target_os = "windows")]
+    use crate::taskbar;
+    use crate::{shell, updater};
+
 use std::collections::HashSet;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -1487,3 +1500,7 @@ mod tests {
         let _ = fs::remove_file(path);
     }
 }
+} // mod desktop
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use desktop::run;

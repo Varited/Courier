@@ -171,7 +171,11 @@ export function AppShell() {
   return (
     <div className="flex h-dvh flex-col">
       <header
-        className={cn('flex h-13 shrink-0 items-center justify-between gap-3 px-4', trafficLights && 'pl-21')}
+        className={cn(
+          'flex shrink-0 items-center justify-between gap-3 px-4',
+          shell.window === 'mobile' ? 'min-h-13 pt-[env(safe-area-inset-top)]' : 'h-13',
+          trafficLights && 'pl-21',
+        )}
         onMouseDown={(event) => {
           // The window has no title bar, so this stands in for one.
           if (!inWindow || event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
@@ -201,7 +205,10 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1 flex-col-reverse md:flex-row">
         <nav
           aria-label="Main"
-          className="flex shrink-0 justify-between gap-0.5 px-2 py-1.5 md:w-46 md:flex-col md:justify-start md:px-3 md:py-1"
+          className={cn(
+            'flex shrink-0 justify-between gap-0.5 px-2 py-1.5 md:w-46 md:flex-col md:justify-start md:px-3 md:py-1',
+            shell.window === 'mobile' && 'border-t border-line bg-window/95 pb-[calc(0.375rem+env(safe-area-inset-bottom))] backdrop-blur',
+          )}
         >
           {nav.map(({ screen, icon: Icon }) => {
             const active = here === screen;

@@ -1,14 +1,21 @@
 use std::cmp::Ordering;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::fs::{self, File};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::io::Write;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::path::Path;
-#[cfg(any(not(target_os = "windows"), test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use std::path::PathBuf;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::Emitter;
+use tauri::AppHandle;
 
 pub const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/Varited/Courier/releases/latest";
@@ -28,6 +35,7 @@ pub struct UpdateInfo {
     pub notes: String,
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateProgress {
     pub downloaded: u64,
@@ -227,6 +235,17 @@ pub fn select_asset<'a>(
                 deb().or_else(appimage)
             }
         }
+        "android" => assets
+            .iter()
+            .find(|a| {
+                let n = a.name.to_ascii_lowercase();
+                n.contains("universal") && n.ends_with(".apk")
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".apk"))
+            }),
         _ => None,
     }
 }
@@ -264,6 +283,7 @@ pub fn parse_release(
     })
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn hex_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for b in bytes {
@@ -272,6 +292,7 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -283,6 +304,7 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+#[cfg(any(not(any(target_os = "android", target_os = "ios")), test))]
 pub fn verify_digest_hex(actual_hex: &str, expected_hex: &str) -> Result<(), String> {
     let actual = actual_hex.trim().to_ascii_lowercase();
     let expected = expected_hex.trim().to_ascii_lowercase();
@@ -333,6 +355,13 @@ pub async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, Stri
     ))
 }
 
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command(async)]
+pub async fn install_update(_app: AppHandle, _update: UpdateInfo) -> Result<(), String> {
+    Err("Open the release download link to install the APK update on Android.".to_string())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[tauri::command(async)]
 pub async fn install_update(app: AppHandle, update: UpdateInfo) -> Result<(), String> {
     validate_download_url(&update.download_url)?;
@@ -358,6 +387,7 @@ pub async fn install_update(app: AppHandle, update: UpdateInfo) -> Result<(), St
     apply_installer(&app, &target_path, &update.asset_name)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn download_and_verify(
     app: &AppHandle,
     update: &UpdateInfo,
@@ -653,6 +683,19 @@ mod tests {
         assert_eq!(
             select_asset(&assets, "linux", false).unwrap().name,
             "Courier_0.2.1_amd64.deb"
+        );
+        let mut android_assets = assets.clone();
+        android_assets.push(GitHubAsset {
+            name: "Courier_0.2.1_universal.apk".into(),
+            browser_download_url:
+                "https://github.com/Varited/Courier/releases/download/v0.2.1/Courier_0.2.1_universal.apk"
+                    .into(),
+            size: 12_000_000,
+            digest: None,
+        });
+        assert_eq!(
+            select_asset(&android_assets, "android", false).unwrap().name,
+            "Courier_0.2.1_universal.apk"
         );
     }
 

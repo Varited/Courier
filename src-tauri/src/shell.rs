@@ -19,6 +19,9 @@ pub enum PillStyle {
     /// A solid capsule that can be moved anywhere (Linux, and Windows when the
     /// taskbar hides itself or stands on its side).
     Floating,
+    /// In-app floating pill on mobile (Android / iOS), since there is no
+    /// separate OS-level overlay window.
+    Mobile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

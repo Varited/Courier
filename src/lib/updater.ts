@@ -133,6 +133,13 @@ export function pickPlatformAsset(
       null
     );
   }
+  if (platform === 'android') {
+    return (
+      assets.find((a) => lower(a).includes('universal') && lower(a).endsWith('.apk')) ??
+      assets.find((a) => lower(a).endsWith('.apk')) ??
+      null
+    );
+  }
   return assets[0] ?? null;
 }
 

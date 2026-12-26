@@ -50,7 +50,8 @@ export function pillShape(
 ): PillShape {
   const notched = pill.style === 'notch';
   const docked = pill.style === 'taskbar';
-  const bar = notched ? Math.max(30, pill.notchHeight) : docked ? dockBar(pill.dockHeight) : 44;
+  const mobile = pill.style === 'mobile';
+  const bar = notched ? Math.max(30, pill.notchHeight) : docked ? dockBar(pill.dockHeight) : mobile ? 48 : 44;
 
   if (mode === 'idle') {
     if (notched) {
@@ -58,12 +59,19 @@ export function pillShape(
       return { width: pill.notchWidth + (busy ? 152 : 112), height: bar, radius: 11, bar };
     }
     if (docked) return { width: busy ? 142 : 112, height: bar, radius: bar / 2, bar };
+    if (mobile) return { width: busy ? 196 : 152, height: bar, radius: bar / 2, bar };
     if (upright && canStand(pill.style)) return { width: bar, height: 148, radius: bar / 2, bar: 148 };
     return { width: busy ? 216 : 164, height: bar, radius: bar / 2, bar };
   }
 
-  // Leave room for a title and a close hint beside the camera.
-  const width = notched ? Math.max(OPEN_WIDTH[mode], pill.notchWidth + 196) : OPEN_WIDTH[mode];
+  // Leave room for a title and a close hint beside the camera; clamp on narrow phones.
+  const viewportMax =
+    typeof window !== 'undefined' && window.innerWidth > 0 ? Math.max(280, window.innerWidth - 32) : OPEN_WIDTH[mode];
+  const width = notched
+    ? Math.max(OPEN_WIDTH[mode], pill.notchWidth + 196)
+    : mobile
+      ? Math.min(OPEN_WIDTH[mode], viewportMax)
+      : OPEN_WIDTH[mode];
   return { width, height: bar + contentHeight, radius: 26, bar };
 }
 

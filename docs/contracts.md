@@ -9,7 +9,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 | Command | Args | Returns | Owner |
 |---|---|---|---|
 | `get_app_info` | — | `{ name: string; version: string }` | Member 1 |
-| `get_platform` | — | `"macos" \| "windows" \| "linux"` | Member 1 |
+| `get_platform` | — | `"macos" \| "windows" \| "linux" \| "android"` | Member 1 |
 | `get_shell_info` | — | `ShellInfo` (below) | Member 1 |
 | `toggle_main_window` | — | `void` | Member 1 |
 | `open_welcome` | — | `void`. Opens the first run's see-through `welcome` window over the pill's screen, or focuses it | Member 1 |
@@ -38,7 +38,7 @@ Agreed interfaces across all 4 team members. Update this file before changing an
   material: "liquid-glass" | "vibrancy" | "mica" | "none"; // behind the main window
   seeThrough: boolean; // false on Linux without a compositor, where see-through comes out black
   pill: {
-    style: "notch" | "glass" | "taskbar" | "floating";
+    style: "notch" | "glass" | "taskbar" | "floating" | "mobile";
     notchWidth: number; notchHeight: number; // logical pixels, 0 without a notch
     dockHeight: number; // taskbar thickness in logical pixels, 0 off a taskbar
     anchor: "top" | "bottom"; side: "left" | "center" | "right"; // where it grows from
@@ -47,6 +47,8 @@ Agreed interfaces across all 4 team members. Update this file before changing an
 ```
 
 On Windows the pill starts on the taskbar. Dragged off it, the pill stays where it was let go and becomes `floating`; dropped on the taskbar, it docks again. Both survive a restart. The shell takes a pill window at most 100 logical pixels thick one way or the other for a resting pill, so it may lie flat or stand upright.
+
+On Android the app runs as a single full-screen `main` window with `pill.style = "mobile"`. There is no separate OS pill overlay window, system tray, or launch-at-login; the frontend renders an in-app mobile quick-action pill above the bottom navigation bar and runs the welcome tour in-page. Desktop-only pill window IPC commands are safe no-ops on Android, `notify` delivers native Android notifications directly from the single window, `save_received_file` writes to Downloads (falling back to app data `Downloads/` under Scoped Storage), and `check_for_update` selects `.apk` release assets while directing the user to the download URL for tap-install.
 
 Events:
 - `shell:changed` → `ShellInfo`, when the pill moves or the screens change.

@@ -202,8 +202,8 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
       ? store.settledTransfer?.direction === 'incoming'
       : transfer?.direction === 'incoming';
   const notched = style === 'notch';
-  // On a taskbar the pill grows upwards, so its bar is the bottom row.
-  const rising = style === 'taskbar' && shell.pill.anchor === 'bottom';
+  // On a taskbar or mobile screen the pill grows upwards, so its bar is the bottom row.
+  const rising = (style === 'taskbar' || style === 'mobile') && shell.pill.anchor === 'bottom';
   const verdict = mode === 'delivered' ? 'good' : mode === 'notice' ? 'bad' : undefined;
   const morph =
     reduceMotion || (style === 'glass' && native)

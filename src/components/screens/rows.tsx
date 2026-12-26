@@ -2,6 +2,7 @@ import { CircleCheck, CircleX, FolderOpen, Undo2, X } from 'lucide-react';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/model';
 import { openFileLocation } from '../../lib/platform';
+import { useShell } from '../../lib/useShell';
 import type { TransferState } from '../../lib/transfer/types';
 import { isHeld, isRunning, useCourierStore } from '../../state/courier-store';
 import { AirmailProgress, Button, Envelope, FileSummary, percentOf, RouteTag } from '../ui';
@@ -37,6 +38,7 @@ export function InboxRow({ item }: { item: InboxItem }) {
 
 export function TransferRow({ item }: { item: TransferItem }) {
   const store = useCourierStore();
+  const shell = useShell();
   const percent = percentOf(item);
   const running = isRunning(item);
   const held = isHeld(item);
@@ -51,7 +53,7 @@ export function TransferRow({ item }: { item: TransferItem }) {
           detail={`${item.direction === 'outgoing' ? 'To' : 'From'} ${item.peer}, ${formatBytes(item.fileSize)}`}
         />
         {routeKnown && <RouteTag route={item.route} />}
-        {item.state === 'completed' && item.path && (
+        {item.state === 'completed' && item.path && shell.os !== 'android' && (
           <Button small kind="quiet" onClick={() => void openFileLocation(item.path!)}>
             <FolderOpen size={15} /> Show file
           </Button>

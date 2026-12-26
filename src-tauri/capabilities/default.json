@@ -2,6 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "courier-capability",
   "description": "IPC access for the Courier pill, main and welcome windows",
+  "platforms": ["linux", "macOS", "windows"],
   "windows": ["pill", "main", "welcome"],
   "permissions": [
     "core:default",

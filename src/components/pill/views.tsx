@@ -85,7 +85,7 @@ function PeopleRow({
 export function useTurn(): (() => void) | null {
   const { uprightPill, setUprightPill, setPillMode } = useCourierStore();
   const { pill } = useShell();
-  if (pill.style === 'notch') return null;
+  if (pill.style === 'notch' || pill.style === 'mobile') return null;
   return () => {
     // A docked pill lies flat whatever was chosen, so turning it means upright.
     setUprightPill(pill.style === 'taskbar' || !uprightPill);
@@ -132,6 +132,7 @@ export const PillDialogContext = createContext<MutableRefObject<boolean> | null>
 
 function QuickPanel() {
   const store = useCourierStore();
+  const shell = useShell();
   const dialogOpen = useContext(PillDialogContext);
   const recipient = useRef<string | null>(null);
   const picker = useFilePicker((file) => {
@@ -156,7 +157,7 @@ function QuickPanel() {
         <Button small kind="primary" className="flex-1" onClick={() => choose(null)}>
           Choose file
         </Button>
-        {isTauriRuntime() && (
+        {isTauriRuntime() && shell.window !== 'mobile' && (
           <Button small className="flex-1" onClick={() => void toggleMainWindow()}>
             <PanelsTopLeft size={15} /> Open Courier
           </Button>
@@ -290,6 +291,7 @@ function IncomingView() {
 
 function DeliveredView() {
   const store = useCourierStore();
+  const shell = useShell();
   const transfer = store.settledTransfer;
   if (!transfer) return null;
   const incoming = transfer.direction === 'incoming';
@@ -313,11 +315,14 @@ function DeliveredView() {
             {incoming ? 'From' : 'To'} {transfer.peer}
           </p>
         )}
-        {transfer.path && (
-          <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
-            <FolderOpen size={15} /> Show file
-          </Button>
-        )}
+        {transfer.path &&
+          (shell.os === 'android' ? (
+            <p className="mt-0.5 text-[12px] text-ink-2">Saved to Downloads</p>
+          ) : (
+            <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
+              <FolderOpen size={15} /> Show file
+            </Button>
+          ))}
       </div>
     </div>
   );

@@ -113,9 +113,128 @@ jobs:
             target/release/bundle/deb/*.deb
             target/release/bundle/appimage/*.AppImage
 
+  android:
+    name: Tauri Build (android)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;27.3.13750724"
+
+      - name: Set NDK_HOME
+        run: echo "NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+
+      - name: Install Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Set bundle version from release tag
+        shell: bash
+        run: |
+          tag='${{ inputs.tag }}'
+          version="${tag#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag must be a SemVer version, optionally prefixed with v (for example v0.2.0)."
+            exit 1
+          fi
+          echo "TAURI_RELEASE_CONFIG={\"version\":\"$version\"}" >> "$GITHUB_ENV"
+
+      - name: Initialize and configure Android project
+        shell: bash
+        run: |
+          npx tauri android init --ci
+          python3 - <<'PY'
+          from pathlib import Path
+
+          manifest_path = Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          manifest = manifest_path.read_text(encoding="utf-8")
+          perms = "\n".join([
+              '    <uses-permission android:name="android.permission.INTERNET" />',
+              '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+              '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+              '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />',
+          ])
+          if "POST_NOTIFICATIONS" not in manifest:
+              manifest = manifest.replace(
+                  '    <uses-permission android:name="android.permission.INTERNET" />',
+                  perms,
+                  1,
+              )
+          if "windowSoftInputMode" not in manifest:
+              manifest = manifest.replace(
+                  'android:launchMode="singleTask"',
+                  'android:launchMode="singleTask"\n            android:windowSoftInputMode="adjustResize"',
+                  1,
+              )
+          manifest_path.write_text(manifest, encoding="utf-8")
+
+          gradle_path = Path("src-tauri/gen/android/app/build.gradle.kts")
+          gradle = gradle_path.read_text(encoding="utf-8")
+          gradle = gradle.replace("compileSdk = 37", "compileSdk = 36").replace("targetSdk = 37", "targetSdk = 36")
+          gradle_path.write_text(gradle, encoding="utf-8")
+          PY
+
+      - name: Build Android APK
+        shell: bash
+        run: |
+          npx tauri android build --apk --ci --target aarch64 armv7 x86_64 --config "$TAURI_RELEASE_CONFIG"
+          mkdir -p android-dist
+          version="${{ inputs.tag }}"
+          version="${version#v}"
+          apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*universal*release*.apk' | head -n 1)"
+          if [ -z "$apk" ]; then
+            apk="$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          fi
+          if [ -z "$apk" ]; then
+            echo "No APK was produced"
+            exit 1
+          fi
+          # If the release APK is unsigned (no keystore secrets configured), sign it
+          # with a temporary debug keystore so users can install it directly.
+          if [[ "$apk" == *unsigned* ]]; then
+            keytool -genkeypair -v -keystore /tmp/courier-ci.jks -alias courier -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Courier,O=Varited,C=US"
+            APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+            "$APKSIGNER" sign --ks /tmp/courier-ci.jks --ks-pass pass:android --key-pass pass:android --out "android-dist/Courier_${version}_universal.apk" "$apk"
+          else
+            cp "$apk" "android-dist/Courier_${version}_universal.apk"
+          fi
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: courier-android
+          if-no-files-found: error
+          path: android-dist/*.apk
+
   release:
     name: Create GitHub Release
-    needs: [build]
+    needs: [build, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

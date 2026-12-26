@@ -108,8 +108,36 @@ function Browser({ landed }: { landed: boolean }) {
   );
 }
 
-/** In a browser the welcome covers the page, and the page is under it as it goes. */
-function Page() {
+function MobileApp({ landed }: { landed: boolean }) {
+  const { authUser, pillMode, setPillMode } = useCourierStore();
+  return (
+    <>
+      <AppShell />
+      {authUser && landed && (
+        <>
+          {pillMode !== 'idle' && (
+            <button
+              type="button"
+              aria-label="Close quick panel"
+              className="fixed inset-0 z-30 bg-black/35 backdrop-blur-[1px]"
+              onClick={() => setPillMode('idle')}
+            />
+          )}
+          <div className="pointer-events-none fixed inset-x-0 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
+            <div className="pointer-events-auto">
+              <PillArrival>
+                <FloatingPill />
+              </PillArrival>
+            </div>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** In a browser or on mobile the welcome covers the page, and the page is under it as it goes. */
+function Page({ mobile = false }: { mobile?: boolean }) {
   const { welcoming } = useCourierStore();
   const [stage, setStage] = useState<'welcome' | 'leaving' | 'landed'>(welcoming ? 'welcome' : 'landed');
   const [was, setWas] = useState(welcoming);
@@ -132,7 +160,7 @@ function Page() {
   const onDone = useCallback(() => setDoneRun(run), [run]);
   return (
     <>
-      {showing && <Browser landed={stage === 'landed'} />}
+      {showing && (mobile ? <MobileApp landed={stage === 'landed'} /> : <Browser landed={stage === 'landed'} />)}
       {doneRun < run && <Welcome key={run} onLeaving={onLeaving} onLanded={onLanded} onDone={onDone} />}
     </>
   );
@@ -146,6 +174,7 @@ function Windows() {
   if (shell.window === 'pill') return <PillWindow />;
   if (shell.window === 'main') return <AppShell />;
   if (shell.window === 'welcome') return <Welcome onDone={closeWelcome} />;
+  if (shell.window === 'mobile') return <Page mobile />;
   return <Page />;
 }
 

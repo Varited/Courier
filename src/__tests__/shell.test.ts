@@ -8,8 +8,10 @@ const FLOATING = { style: 'floating' as const, notchWidth: 0, notchHeight: 0, do
 const TASKBAR = { style: 'taskbar' as const, notchWidth: 0, notchHeight: 0, dockHeight: 48 };
 
 describe('pill per platform', () => {
-  it('gives Macs the notch island and everyone else the floating pill', () => {
+  it('gives Macs the notch island, Android the mobile pill, and everyone else the floating pill', () => {
     expect(browserShellInfo('macos', '').pill.style).toBe('notch');
+    expect(browserShellInfo('android', '').pill.style).toBe('mobile');
+    expect(browserShellInfo('android', '').pill.anchor).toBe('bottom');
     expect(browserShellInfo('windows', '').pill.style).toBe('floating');
     expect(browserShellInfo('linux', '').pill.style).toBe('floating');
   });

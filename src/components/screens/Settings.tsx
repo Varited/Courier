@@ -114,12 +114,12 @@ export function SettingsScreen() {
         <Row label="Always animate" detail="Play every animation, even if this computer has them turned off">
           <Switch label="Always animate" checked={store.alwaysAnimate} onChange={store.setAlwaysAnimate} />
         </Row>
-        {shell.pill.style !== 'notch' && (
+        {shell.pill.style !== 'notch' && shell.pill.style !== 'mobile' && (
           <Row label="Upright pill" detail="Stands on its end, anywhere but on the taskbar">
             <Switch label="Upright pill" checked={store.uprightPill} onChange={store.setUprightPill} />
           </Row>
         )}
-        {shell.pill.style !== 'notch' && (
+        {shell.pill.style !== 'notch' && shell.pill.style !== 'mobile' && (
           <Row
             label="Remember my pill position after startup"
             detail="Restore where you left the pill instead of placing it at the top center"
@@ -163,7 +163,11 @@ export function SettingsScreen() {
       <Group title="Updates">
         <Row
           label="Auto-update"
-          detail="Check for new releases and replace the app automatically when no transfer is running"
+          detail={
+            shell.os === 'android'
+              ? 'Check automatically and show a button when a new APK release is ready'
+              : 'Check for new releases and replace the app automatically when no transfer is running'
+          }
         >
           <Switch label="Auto-update" checked={store.autoUpdate} onChange={store.setAutoUpdate} />
         </Row>
