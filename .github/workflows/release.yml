@@ -181,6 +181,10 @@ jobs:
         shell: bash
         run: |
           npx tauri android init --ci
+          # Replace Tauri's default template launcher icons with Courier's real icons.
+          rm -f src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml \
+                src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
+          cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
           python3 - <<'PY'
           from pathlib import Path
 

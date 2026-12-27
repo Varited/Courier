@@ -177,11 +177,13 @@ export interface DataChannelLike {
 
 export interface PeerConnectionLike {
   readonly connectionState: RTCPeerConnectionState;
+  readonly iceConnectionState?: RTCIceConnectionState;
   readonly signalingState: RTCSignalingState;
   readonly remoteDescription: RTCSessionDescriptionInit | null;
   readonly localDescription: RTCSessionDescriptionInit | null;
   onicecandidate: ((ev: RTCPeerConnectionIceEvent) => void) | null;
   onconnectionstatechange: ((ev: Event) => void) | null;
+  oniceconnectionstatechange?: ((ev: Event) => void) | null;
   ondatachannel: ((ev: RTCDataChannelEvent) => void) | null;
   createDataChannel(label: string, init?: RTCDataChannelInit): DataChannelLike;
   createOffer(): Promise<RTCSessionDescriptionInit>;

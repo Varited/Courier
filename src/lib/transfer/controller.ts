@@ -845,15 +845,18 @@ export class DirectTransferController {
       });
     };
 
-    pc.onconnectionstatechange = () => {
-      if (isTerminalState(session.machine.state)) return;
-      if (pc.connectionState === 'connected') {
+    const handleState = (state: string | undefined) => {
+      if (isTerminalState(session.machine.state) || session.pc !== pc) return;
+      if (state === 'connected' || state === 'completed') {
         session.machine.setPhase('open');
-      } else if (pc.connectionState === 'failed') {
+      } else if (state === 'failed') {
         if (this.canStartOver(session)) this.connectionLost(session);
         else this.failAndTell(session, 'ICE_CONNECTION_FAILED', 'The connection dropped. Send the file again.');
       }
     };
+
+    pc.onconnectionstatechange = () => handleState(pc.connectionState);
+    pc.oniceconnectionstatechange = () => handleState(pc.iceConnectionState);
 
     pc.ondatachannel = (ev) => {
       if (isTerminalState(session.machine.state)) {
@@ -1154,7 +1157,16 @@ export class DirectTransferController {
     session.pendingIceCandidates = session.pendingIceCandidates.filter((entry) => entry.attempt > attempt);
     for (const { candidate } of queue) {
       if (session.pc !== pc) break;
-      await pc.addIceCandidate(candidate);
+      try {
+        await pc.addIceCandidate(candidate);
+      } catch (err) {
+        this.emitter.emit('error', {
+          transferId: session.machine.snapshot().transferId,
+          code: 'ICE_CANDIDATE_ERROR',
+          message: err instanceof Error ? err.message : String(err),
+          recoverable: true,
+        });
+      }
     }
   }
 
@@ -1230,6 +1242,7 @@ export class DirectTransferController {
     if (session.pc) {
       session.pc.onicecandidate = null;
       session.pc.onconnectionstatechange = null;
+      session.pc.oniceconnectionstatechange = null;
       session.pc.ondatachannel = null;
       try {
         session.pc.close();
