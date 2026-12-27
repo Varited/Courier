@@ -184,15 +184,17 @@ export function AppShell() {
           else void startWindowDrag();
         }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-2.5">
           <CourierMark size={34} />
           <span className="hidden text-[15px] font-bold tracking-tight [font-stretch:112%] sm:block">Courier</span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <UpdateHeaderButton />
           {store.authUser && (
             <>
-              <span className="text-[13px] font-medium text-ink-2">@{store.authUser.username}</span>
+              <span className="hidden max-w-28 truncate text-[13px] font-medium text-ink-2 sm:inline">
+                @{store.authUser.username}
+              </span>
               <Button small kind="quiet" onClick={() => void store.signOut()}>
                 Sign out
               </Button>

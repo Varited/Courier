@@ -185,6 +185,10 @@ jobs:
           rm -f src-tauri/gen/android/app/src/main/res/drawable/ic_launcher_background.xml \
                 src-tauri/gen/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml
           cp -r src-tauri/icons/android/. src-tauri/gen/android/app/src/main/res/
+          # Install Courier's native Android bridge (openUrl, MediaStore Downloads, POST_NOTIFICATIONS).
+          cp src-tauri/android/CourierAndroidBridge.kt src-tauri/android/MainActivity.kt \
+             src-tauri/gen/android/app/src/main/java/app/courier/desktop/
+          cp src-tauri/android/proguard-bridge.pro src-tauri/gen/android/app/
           python3 - <<'PY'
           from pathlib import Path
 
@@ -219,6 +223,11 @@ jobs:
 
       - name: Build Android APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           npx tauri android build --apk --ci --target aarch64 armv7 x86_64 --config "$TAURI_RELEASE_CONFIG"
           mkdir -p android-dist
@@ -232,12 +241,22 @@ jobs:
             echo "No APK was produced"
             exit 1
           fi
-          # If the release APK is unsigned (no keystore secrets configured), sign it
-          # with a temporary debug keystore so users can install it directly.
-          if [[ "$apk" == *unsigned* ]]; then
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > /tmp/courier-release.jks
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            "$APKSIGNER" sign \
+              --ks /tmp/courier-release.jks \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$KEY_PASS" \
+              --out "android-dist/Courier_${version}_universal.apk" "$apk"
+            rm -f /tmp/courier-release.jks
+          elif [[ "$apk" == *unsigned* ]]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — signing with a temporary keystore. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS secrets so Android updates install in place without uninstalling."
             keytool -genkeypair -v -keystore /tmp/courier-ci.jks -alias courier -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Courier,O=Varited,C=US"
-            APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
             "$APKSIGNER" sign --ks /tmp/courier-ci.jks --ks-pass pass:android --key-pass pass:android --out "android-dist/Courier_${version}_universal.apk" "$apk"
+            rm -f /tmp/courier-ci.jks
           else
             cp "$apk" "android-dist/Courier_${version}_universal.apk"
           fi

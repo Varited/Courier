@@ -106,9 +106,9 @@ export function TransferRow({ item }: { item: TransferItem }) {
           detail={`${item.direction === 'outgoing' ? 'To' : 'From'} ${item.peer}, ${formatBytes(item.fileSize)}`}
         />
         {routeKnown && <RouteTag route={item.route} />}
-        {item.state === 'completed' && item.path && shell.os !== 'android' && (
+        {item.state === 'completed' && item.path && (
           <Button small kind="quiet" onClick={() => void openFileLocation(item.path!)}>
-            <FolderOpen size={15} /> Show file
+            <FolderOpen size={15} /> {shell.os === 'android' ? 'Open Downloads' : 'Show file'}
           </Button>
         )}
         {item.swarmId && (

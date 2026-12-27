@@ -765,6 +765,12 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Android 13+ requires a runtime prompt for POST_NOTIFICATIONS.
+  useEffect(() => {
+    if (!authUser || !notificationsEnabled || detectBrowserPlatform() !== 'android') return;
+    void requestNotificationAccess().catch(() => undefined);
+  }, [authUser, notificationsEnabled]);
+
   // Keep showing "Up to date" once verified instead of reverting to an unclear state.
   useEffect(() => {
     if (!isTauriRuntime()) return undefined;

@@ -178,9 +178,11 @@ function QuickPanel() {
         <Button small kind="primary" className="flex-1" onClick={() => choose(null)}>
           Choose files
         </Button>
-        <Button small className="!px-2.5" aria-label="Send folder" title="Send a folder as a ZIP" onClick={chooseFolder}>
-          <FolderArchive size={15} />
-        </Button>
+        {shell.os !== 'android' && (
+          <Button small className="!px-2.5" aria-label="Send folder" title="Send a folder as a ZIP" onClick={chooseFolder}>
+            <FolderArchive size={15} />
+          </Button>
+        )}
         {isTauriRuntime() && shell.window !== 'mobile' && (
           <Button small className="flex-1" onClick={() => void toggleMainWindow()}>
             <PanelsTopLeft size={15} /> Open Courier
@@ -528,7 +530,9 @@ function DeliveredView() {
         )}
         {transfer.path &&
           (shell.os === 'android' ? (
-            <p className="mt-0.5 text-[12px] text-ink-2">Saved to Downloads</p>
+            <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
+              <FolderOpen size={15} /> Open Downloads
+            </Button>
           ) : (
             <Button small kind="quiet" className="-ml-3 mt-0.5" onClick={() => void openFileLocation(transfer.path!)}>
               <FolderOpen size={15} /> Show file

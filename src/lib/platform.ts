@@ -339,8 +339,40 @@ export async function notify(title: string, body: string): Promise<void> {
   }
 }
 
+/** Native Android bridge attached by `MainActivity.kt` when running in the APK. */
+interface CourierAndroidBridge {
+  openUrl(url: string): boolean;
+  requestNotificationPermission(): void;
+  openDownloads(): boolean;
+  beginSave(name: string, mimeType: string): string;
+  writeChunk(handle: string, base64Chunk: string): void;
+  finishSave(handle: string): string;
+  abortSave(handle: string): void;
+}
+
+function getAndroidBridge(): CourierAndroidBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { CourierAndroid?: CourierAndroidBridge }).CourierAndroid;
+  return bridge && typeof bridge.openUrl === 'function' ? bridge : null;
+}
+
+const SAVE_CHUNK_BYTES = 256 * 1024;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
+  }
+  return btoa(binary);
+}
+
 export async function requestNotificationAccess(): Promise<void> {
-  if (isTauriRuntime()) return;
+  if (isTauriRuntime()) {
+    const bridge = getAndroidBridge();
+    if (bridge) bridge.requestNotificationPermission();
+    return;
+  }
   if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
     await Notification.requestPermission();
   }
@@ -367,6 +399,27 @@ export async function saveReceivedFile(
   mimeType: string,
 ): Promise<string | null> {
   if (isTauriRuntime()) {
+    const bridge = getAndroidBridge();
+    if (bridge && typeof bridge.beginSave === 'function') {
+      let handle: string | null = null;
+      try {
+        handle = bridge.beginSave(name, mimeType || 'application/octet-stream');
+        for (let offset = 0; offset < data.byteLength; offset += SAVE_CHUNK_BYTES) {
+          const slice = data.subarray(offset, Math.min(offset + SAVE_CHUNK_BYTES, data.byteLength));
+          bridge.writeChunk(handle, bytesToBase64(slice));
+        }
+        return bridge.finishSave(handle);
+      } catch (err) {
+        if (handle) {
+          try {
+            bridge.abortSave(handle);
+          } catch {
+            // Ignore abort failures before falling back
+          }
+        }
+        console.warn('[courier] Android MediaStore save failed, falling back to app storage:', err);
+      }
+    }
     return invoke<string>('save_received_file', data, {
       headers: { 'x-file-name': encodeURIComponent(name) },
     });
@@ -395,6 +448,11 @@ export async function startWindowDrag(): Promise<void> {
 
 export async function openFileLocation(path: string): Promise<void> {
   if (isTauriRuntime()) {
+    const bridge = getAndroidBridge();
+    if (bridge && typeof bridge.openDownloads === 'function') {
+      bridge.openDownloads();
+      return;
+    }
     await invoke('open_file_location', { path });
   }
 }
@@ -430,8 +488,13 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
 export async function installUpdate(update: UpdateInfo): Promise<void> {
   if (isTauriRuntime()) {
     if ((await getHostPlatform()) === 'android') {
+      const target = update.downloadUrl || update.releaseUrl;
+      const bridge = getAndroidBridge();
+      if (bridge && bridge.openUrl(target)) {
+        return;
+      }
       if (typeof window !== 'undefined') {
-        window.open(update.downloadUrl || update.releaseUrl, '_blank', 'noopener,noreferrer');
+        window.open(target, '_blank', 'noopener,noreferrer');
       }
       return;
     }
