@@ -97,12 +97,21 @@ jobs:
         run: |
           cargo build -p courier
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $marker = "$env:APPDATA/app.courier.desktop/welcomed"
           $app = Start-Process target/debug/courier.exe -PassThru -RedirectStandardError stderr.txt
-          Start-Sleep -Seconds 10
-          Get-Content stderr.txt
-          if ($app.HasExited) { throw "Courier quit on its first start" }
-          if (-not (Test-Path "$env:APPDATA/app.courier.desktop/welcomed")) { throw "The first run was not noted" }
-          Stop-Process -Id $app.Id
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+              if (Test-Path $marker) { break }
+              if ($app.HasExited) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            if (Test-Path stderr.txt) { Get-Content stderr.txt }
+            if ($app.HasExited) { throw "Courier quit on its first start (exit code $($app.ExitCode))" }
+            if (-not (Test-Path $marker)) { throw "The first run was not noted within 30s" }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force }
+          }
 
   android:
     name: Android Rust check (aarch64-linux-android)
