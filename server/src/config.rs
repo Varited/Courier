@@ -1,4 +1,9 @@
-use crate::{blob::S3Config, ice::IceServerConfig, offline::DEFAULT_MAX_FILE_MB};
+use crate::{
+    ai::{AiConfig, DEFAULT_AI_BASE_URL, DEFAULT_AI_MODEL},
+    blob::S3Config,
+    ice::IceServerConfig,
+    offline::DEFAULT_MAX_FILE_MB,
+};
 
 /// Runtime configuration loaded from environment variables defined in `.env.example`.
 #[derive(Debug, Clone)]
@@ -13,6 +18,7 @@ pub struct ServerConfig {
     /// `None` unless every `S3_*` variable is set.
     pub s3: Option<S3Config>,
     pub offline_max_file_mb: u64,
+    pub ai: AiConfig,
 }
 
 impl ServerConfig {
@@ -44,6 +50,12 @@ impl ServerConfig {
             offline_max_file_mb: non_empty_env("OFFLINE_MAX_FILE_MB")
                 .and_then(|raw| raw.parse().ok())
                 .unwrap_or(DEFAULT_MAX_FILE_MB),
+            ai: AiConfig {
+                api_key: non_empty_env("AI_API_KEY"),
+                base_url: non_empty_env("AI_BASE_URL")
+                    .unwrap_or_else(|| DEFAULT_AI_BASE_URL.to_string()),
+                model: non_empty_env("AI_MODEL").unwrap_or_else(|| DEFAULT_AI_MODEL.to_string()),
+            },
         }
     }
 }

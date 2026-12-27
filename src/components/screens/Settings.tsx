@@ -245,6 +245,12 @@ export function SettingsScreen() {
             ))}
           </div>
         </Row>
+        <Row
+          label="AI assistant"
+          detail="Use server AI (Hack Club AI) for smarter summaries, renames, and risk checks — sends small previews only, never full files"
+        >
+          <Switch label="AI assistant" checked={store.aiAssist} onChange={store.setAiAssist} />
+        </Row>
       </Group>
 
       <Group title="Welcome">

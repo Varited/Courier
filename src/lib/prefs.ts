@@ -15,6 +15,8 @@ export interface Preferences {
   autoUpdate: boolean;
   /** Safety scanner policy for incoming files. */
   firewallPolicy: FirewallPreference;
+  /** Use server-side AI (Hack Club AI) for smarter summaries, renames, and risk checks. */
+  aiAssist: boolean;
   /** Has seen the welcome, or skipped it. */
   onboarded: boolean;
 }
@@ -30,6 +32,7 @@ const DEFAULTS: Preferences = {
   rememberPillPosition: false,
   autoUpdate: true,
   firewallPolicy: 'balanced',
+  aiAssist: true,
   onboarded: false,
 };
 
@@ -48,6 +51,7 @@ export function loadPreferences(): Preferences {
         raw.firewallPolicy === 'strict' || raw.firewallPolicy === 'off'
           ? raw.firewallPolicy
           : DEFAULTS.firewallPolicy,
+      aiAssist: raw.aiAssist ?? DEFAULTS.aiAssist,
       onboarded: raw.onboarded ?? DEFAULTS.onboarded,
     };
   } catch {

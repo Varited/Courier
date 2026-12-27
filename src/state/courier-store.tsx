@@ -131,6 +131,8 @@ interface CourierStoreValue {
   setTheme: (theme: ThemePreference) => void;
   firewallPolicy: FirewallPreference;
   setFirewallPolicy: (policy: FirewallPreference) => void;
+  aiAssist: boolean;
+  setAiAssist: (enabled: boolean) => void;
   notificationsEnabled: boolean;
   setNotificationsEnabled: (enabled: boolean) => void;
   usernameQuery: string;
@@ -272,6 +274,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
     rememberPillPosition,
     autoUpdate,
     firewallPolicy,
+    aiAssist,
   } = prefs;
   const [myLocation, setMyLocation] = useState<UserLocation | null>(null);
   const [currentVersion, setCurrentVersion] = useState('0.1.0');
@@ -676,6 +679,10 @@ export function CourierProvider({ children }: { children: ReactNode }) {
   const setAutoUpdate = useCallback((enabled: boolean) => updatePrefs({ autoUpdate: enabled }), [updatePrefs]);
   const setFirewallPolicy = useCallback(
     (policy: FirewallPreference) => updatePrefs({ firewallPolicy: policy }),
+    [updatePrefs],
+  );
+  const setAiAssist = useCallback(
+    (enabled: boolean) => updatePrefs({ aiAssist: enabled }),
     [updatePrefs],
   );
 
@@ -1332,6 +1339,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setTheme,
       firewallPolicy,
       setFirewallPolicy,
+      aiAssist,
+      setAiAssist,
       notificationsEnabled,
       setNotificationsEnabled,
       usernameQuery,
@@ -1412,6 +1421,8 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       setTheme,
       firewallPolicy,
       setFirewallPolicy,
+      aiAssist,
+      setAiAssist,
       notificationsEnabled,
       setNotificationsEnabled,
       usernameQuery,

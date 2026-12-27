@@ -155,7 +155,8 @@ async fn main() {
         store: offline_store,
         blobs,
         max_file_bytes: cfg.offline_max_file_mb * 1024 * 1024,
-    });
+    })
+    .with_ai(cfg.ai);
 
     let sweeping = state.clone();
     tokio::spawn(async move {

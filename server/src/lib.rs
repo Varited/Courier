@@ -7,6 +7,7 @@ use axum::{
 use serde::Serialize;
 use tower_http::cors::CorsLayer;
 
+pub mod ai;
 pub mod auth;
 pub mod blob;
 pub mod config;
@@ -95,7 +96,10 @@ pub fn build_router_with_state(state: AppState) -> Router {
         .route("/users/:id/device-keys", get(routes::offline::get_device_keys))
         .route("/offline", post(routes::offline::start))
         .route("/offline/:id", get(routes::offline::collect))
-        .route("/offline/:id/complete", post(routes::offline::complete));
+        .route("/offline/:id/complete", post(routes::offline::complete))
+        // optional AI assistant proxy (Hack Club AI / OpenAI-compatible)
+        .route("/ai/status", get(ai::ai_status))
+        .route("/ai/analyze", post(ai::ai_analyze));
 
     Router::new()
         .route("/", get(root))

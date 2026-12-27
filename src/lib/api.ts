@@ -281,4 +281,32 @@ export const api = {
   async collectOffline(transferId: string): Promise<StoredFile> {
     return request(`/offline/${encodeURIComponent(transferId)}`);
   },
+
+  // Optional AI assistant proxy (Hack Club AI / OpenAI-compatible)
+  async aiStatus(): Promise<{ enabled: boolean; model: string }> {
+    return request('/ai/status');
+  },
+
+  async aiAnalyze(input: {
+    task: 'summarize' | 'rename' | 'firewall' | 'troubleshoot';
+    file_name: string;
+    file_size?: number;
+    mime_type?: string;
+    text_sample?: string;
+    archive_summary?: string;
+    error_message?: string;
+  }): Promise<{
+    enabled: boolean;
+    model: string;
+    result: {
+      summary?: string;
+      suggested_name?: string;
+      risk_score?: number;
+      risk_level?: 'safe' | 'warn' | 'block';
+      explanation?: string;
+      tip?: string;
+    };
+  }> {
+    return request('/ai/analyze', { method: 'POST', body: input });
+  },
 };

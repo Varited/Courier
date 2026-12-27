@@ -12,6 +12,7 @@ pub struct UserLocation {
 }
 
 use crate::{
+    ai::AiConfig,
     auth::{ConnectionPolicy, SessionAuth},
     email::{EmailSender, NoopEmailSender},
     ice::IceServerProvider,
@@ -61,6 +62,7 @@ pub struct AppState {
     pub offline: Offline,
     pub hub: Arc<ConnectionHub>,
     pub locations: Arc<RwLock<HashMap<String, UserLocation>>>,
+    pub ai: AiConfig,
 }
 
 impl AppState {
@@ -102,12 +104,18 @@ impl AppState {
             offline: Offline::default(),
             hub: Arc::new(ConnectionHub::default()),
             locations: Arc::new(RwLock::new(HashMap::new())),
+            ai: AiConfig::default(),
         }
     }
 
     /// Replaces the default, which has nowhere to keep files.
     pub fn with_offline(self, offline: Offline) -> Self {
         Self { offline, ..self }
+    }
+
+    /// Attaches optional OpenAI-compatible AI configuration (e.g. Hack Club AI).
+    pub fn with_ai(self, ai: AiConfig) -> Self {
+        Self { ai, ..self }
     }
 }
 
