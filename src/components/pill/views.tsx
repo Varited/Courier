@@ -1,12 +1,20 @@
 import { BorderBeam } from 'border-beam';
 import { motion, useReducedMotionConfig } from 'motion/react';
-import { FolderArchive, FolderOpen, PanelsTopLeft, RotateCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { FolderArchive, FolderOpen, PanelsTopLeft, RotateCw, ShieldAlert, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { createContext, useContext, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import type { ConnectionPerson } from '../../lib/model';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import { isTauriRuntime, liftPill, openFileLocation, toggleMainWindow } from '../../lib/platform';
 import { useShell } from '../../lib/useShell';
+import {
+  analyzeRisk,
+  evaluateCompression,
+  suggestBetterName,
+  suggestRecipients,
+  summarizeBatch,
+  summarizeIncomingMetadata,
+} from '../../lib/ai';
 import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
 import { SlidingNumber } from '../effects/sliding-number';
@@ -32,31 +40,35 @@ function byPresence(people: ConnectionPerson[]): ConnectionPerson[] {
 function PeopleRow({
   selected,
   selectedList,
+  fileName,
   onPick,
   asChoice = false,
 }: {
   selected?: string | null;
   selectedList?: string[];
+  fileName?: string;
   onPick: (username: string) => void;
   asChoice?: boolean;
 }) {
   const { connections } = useCourierStore();
   const reduceMotion = useReducedMotionConfig();
+  const { ordered, topSuggestion } = suggestRecipients(byPresence(connections), fileName);
   return (
     <div
       role={asChoice ? 'group' : undefined}
       aria-label={asChoice ? 'Recipients' : undefined}
       className="scroll-quiet -mx-4 flex gap-0.5 overflow-x-auto px-4 pb-1 pt-1.5"
     >
-      {byPresence(connections).map((person, index) => {
+      {ordered.map((person, index) => {
         const chosen = selectedList ? selectedList.includes(person.username) : selected === person.username;
+        const suggested = topSuggestion === person.username && !chosen;
         return (
           <motion.button
             key={person.id}
             type="button"
             role={asChoice ? 'checkbox' : undefined}
             aria-checked={asChoice ? chosen : undefined}
-            aria-label={`${person.username}, ${person.online ? 'online' : 'offline'}`}
+            aria-label={`${person.username}, ${person.online ? 'online' : 'offline'}${suggested ? ', suggested' : ''}`}
             onClick={() => onPick(person.username)}
             className={cn(
               'flex w-[4.9rem] shrink-0 flex-col items-center gap-1.5 rounded-xl px-1 pb-1.5 pt-2 transition-colors',
@@ -73,7 +85,11 @@ function PeopleRow({
               <Stamp name={person.username} size={38} dimmed={!person.online} />
             </motion.span>
             <span className="flex max-w-full items-center gap-1 text-[11px] font-medium">
-              <OnlineDot online={person.online} className="h-1.5 w-1.5" />
+              {suggested ? (
+                <Sparkles size={10} className="shrink-0 text-blue" aria-hidden="true" />
+              ) : (
+                <OnlineDot online={person.online} className="h-1.5 w-1.5" />
+              )}
               <span className="truncate">{person.username}</span>
             </span>
           </motion.button>
@@ -226,8 +242,11 @@ function ComposeView() {
   const store = useCourierStore();
   const files = store.selectedFiles;
   if (files.length === 0) return null;
-  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
   const recipientCount = store.recipients.length;
+  const singleRenameHint = files.length === 1 ? suggestBetterName(files[0].renamedTo ?? files[0].name) : null;
+  const singleCompressHint =
+    files.length === 1 && files[0].file ? evaluateCompression(files[0].name, files[0].size) : null;
+  const batchSummary = files.length > 1 ? summarizeBatch(files) : null;
   const sendLabel =
     files.length === 1 && recipientCount <= 1
       ? 'Send'
@@ -239,25 +258,51 @@ function ComposeView() {
   return (
     <div className="space-y-3">
       {files.length === 1 ? (
-        <div className="flex items-center gap-3">
-          <Envelope width={46} />
-          <div className="min-w-0 flex-1 space-y-1">
-            <input
-              aria-label="Rename file before sending"
-              value={files[0].renamedTo ?? files[0].name}
-              onChange={(event) => store.renameSelectedFile(0, event.target.value)}
-              className="w-full rounded-lg bg-raised px-2 py-1 text-[13px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--line)]"
-            />
-            <p className="text-[12px] text-ink-2">{formatBytes(files[0].size)}</p>
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-3">
+            <Envelope width={46} />
+            <div className="min-w-0 flex-1 space-y-1">
+              <input
+                aria-label="Rename file before sending"
+                value={files[0].renamedTo ?? files[0].name}
+                onChange={(event) => store.renameSelectedFile(0, event.target.value)}
+                className="w-full rounded-lg bg-raised px-2 py-1 text-[13px] font-semibold text-ink shadow-[inset_0_0_0_1px_var(--line)]"
+              />
+              <p className="text-[12px] text-ink-2">{formatBytes(files[0].size)}</p>
+            </div>
           </div>
+          {(singleRenameHint || singleCompressHint?.recommended) && (
+            <div className="flex flex-wrap gap-1.5 pl-14">
+              {singleRenameHint && (
+                <button
+                  type="button"
+                  onClick={() => store.renameSelectedFile(0, singleRenameHint.suggestedName)}
+                  title={singleRenameHint.reason}
+                  className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium text-blue shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover"
+                >
+                  <Sparkles size={10} /> Rename to {singleRenameHint.suggestedName}
+                </button>
+              )}
+              {singleCompressHint?.recommended && (
+                <button
+                  type="button"
+                  onClick={() => void store.compressSelectedFile(0)}
+                  title={singleCompressHint.reason}
+                  className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium text-ink shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover"
+                >
+                  Shrink (~{Math.round(singleCompressHint.estimatedSavedRatio * 100)}% smaller)
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-[12px] text-ink-2">
-            <span>{files.length} files · {formatBytes(totalBytes)}</span>
+          <div className="flex items-center justify-between gap-2 text-[12px] text-ink-2">
+            <span className="truncate">{batchSummary?.headline}</span>
             <button
               type="button"
-              className="font-medium text-blue hover:underline"
+              className="shrink-0 font-medium text-blue hover:underline"
               onClick={() => void store.zipBatch()}
             >
               Zip batch
@@ -293,7 +338,12 @@ function ComposeView() {
         </p>
       )}
       {store.connections.length > 0 ? (
-        <PeopleRow asChoice selectedList={store.recipients} onPick={store.toggleRecipient} />
+        <PeopleRow
+          asChoice
+          fileName={files[0].renamedTo ?? files[0].name}
+          selectedList={store.recipients}
+          onPick={store.toggleRecipient}
+        />
       ) : (
         <p className="text-ink-2">You have nobody to send to yet. Add someone in Courier first.</p>
       )}
@@ -356,6 +406,8 @@ function IncomingView() {
   const item = store.incoming;
   if (!item) return null;
   const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
+  const aiRisk = analyzeRisk(item.fileName, item.fileSize, item.mimeType);
+  const summary = summarizeIncomingMetadata(item.fileName, item.fileSize, item.mimeType);
   const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
     <div className="space-y-3">
@@ -373,7 +425,7 @@ function IncomingView() {
                 </span>
               ) : (
                 <span className={cn('inline-flex items-center gap-0.5 font-medium', blocked ? 'text-red' : 'text-ink')}>
-                  <ShieldAlert size={12} /> {blocked ? 'Blocked' : 'Check'}
+                  <ShieldAlert size={12} /> {blocked ? 'Blocked' : `Risk ${aiRisk.riskScore}`}
                 </span>
               )}
             </span>
@@ -382,11 +434,10 @@ function IncomingView() {
       </BorderBeam>
       {inspecting && (
         <div className="rounded-xl bg-raised p-2.5 text-[12px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-          <p className="font-semibold text-ink">Pre-flight inspection (not downloaded)</p>
-          <p className="mt-0.5">Type: {verdict.category} · MIME: {item.mimeType || 'unknown'}</p>
-          <p className="mt-0.5">Firewall ({store.firewallPolicy}): {verdict.level.toUpperCase()}</p>
-          {verdict.reasons.map((r, i) => (
-            <p key={i} className="mt-1 text-red">{r}</p>
+          <p className="font-semibold text-ink">{summary.headline}</p>
+          <p className="mt-0.5">{aiRisk.explanation}</p>
+          {summary.details.map((d, i) => (
+            <p key={`d-${i}`} className="mt-0.5">{d}</p>
           ))}
         </div>
       )}

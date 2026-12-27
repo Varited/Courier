@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/model';
 import { openFileLocation } from '../../lib/platform';
+import { analyzeRisk, explainTransferError, summarizeIncomingMetadata } from '../../lib/ai';
 import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { useShell } from '../../lib/useShell';
 import type { TransferState } from '../../lib/transfer/types';
@@ -26,6 +27,8 @@ export function InboxRow({ item }: { item: InboxItem }) {
   const store = useCourierStore();
   const [inspecting, setInspecting] = useState(false);
   const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
+  const aiRisk = analyzeRisk(item.fileName, item.fileSize, item.mimeType);
+  const summary = summarizeIncomingMetadata(item.fileName, item.fileSize, item.mimeType);
   const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
     <div className="py-3">
@@ -38,7 +41,7 @@ export function InboxRow({ item }: { item: InboxItem }) {
           </span>
         ) : (
           <span className={`hidden items-center gap-1 text-[12px] font-medium sm:flex ${blocked ? 'text-red' : 'text-ink'}`}>
-            <ShieldAlert size={14} aria-hidden="true" /> {blocked ? 'Blocked' : 'Check'}
+            <ShieldAlert size={14} aria-hidden="true" /> {blocked ? 'Blocked' : `Risk ${aiRisk.riskScore}`}
           </span>
         )}
         <Button small kind="quiet" onClick={() => setInspecting((v) => !v)}>
@@ -53,11 +56,10 @@ export function InboxRow({ item }: { item: InboxItem }) {
       </div>
       {inspecting && (
         <div className="mt-2 ml-13 rounded-xl bg-raised p-3 text-[13px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-          <p className="font-semibold text-ink">Pre-flight inspection (file has not been downloaded)</p>
-          <p className="mt-0.5">Category: {verdict.category} · MIME: {item.mimeType || 'unknown'} · Size: {formatBytes(item.fileSize)}</p>
-          <p className="mt-0.5">Firewall policy ({store.firewallPolicy}): <span className={blocked ? 'font-semibold text-red' : verdict.level === 'warn' ? 'font-semibold text-ink' : 'font-semibold text-ok'}>{verdict.level.toUpperCase()}</span></p>
-          {verdict.reasons.map((reason, i) => (
-            <p key={i} className="mt-1 text-red">{reason}</p>
+          <p className="font-semibold text-ink">{summary.headline}</p>
+          <p className="mt-0.5">{aiRisk.explanation}</p>
+          {summary.details.map((d, i) => (
+            <p key={`d-${i}`} className="mt-0.5">{d}</p>
           ))}
         </div>
       )}
@@ -125,9 +127,14 @@ export function TransferRow({ item }: { item: TransferItem }) {
         </p>
       )}
       {item.state === 'failed' && item.error && (
-        <p role="alert" className="mt-1.5 pl-13 text-[13px] text-red">
-          {item.error}
-        </p>
+        <div className="mt-1.5 pl-13 text-[13px]">
+          <p role="alert" className="text-red">
+            {item.error}
+          </p>
+          <p className="mt-0.5 text-[12px] text-ink-2">
+            Tip: {explainTransferError(item.error).action}
+          </p>
+        </div>
       )}
       {running && (
         <div className="mt-2.5">

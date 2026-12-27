@@ -47,6 +47,11 @@ import { detectUserLocation, isValidLocation, type UserLocation } from '../lib/l
 import { play, setSoundEnabled } from '../lib/sound';
 import { loadPreferences, savePreferences, type FirewallPreference, type ThemePreference } from '../lib/prefs';
 import {
+  compressSourceGzip,
+  recordRecipientChoice,
+  suggestBatchArchiveName,
+} from '../lib/ai';
+import {
   buildZipFromFiles,
   scanFileMetadata,
   shouldBlockIncoming,
@@ -135,6 +140,7 @@ interface CourierStoreValue {
   renameSelectedFile: (index: number, name: string) => void;
   removeSelectedFile: (index: number) => void;
   zipBatch: () => Promise<void>;
+  compressSelectedFile: (index: number) => Promise<void>;
   sendFolder: (files: File[], folderName?: string) => Promise<void>;
   clearFile: () => void;
   startSend: () => void;
@@ -866,12 +872,33 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       }));
     if (entries.length === 0) return;
     try {
-      const zipped = await buildZipFromFiles(entries, 'courier-batch.zip');
+      const archiveName = suggestBatchArchiveName(
+        entries.map((e) => ({ name: e.path, type: e.source.type })),
+      );
+      const zipped = await buildZipFromFiles(entries, archiveName);
       setSelectedFiles([{ name: zipped.name, size: zipped.size, file: zipped }]);
     } catch (err) {
       showNotice('Could not zip files', errorMessage(err, 'Try sending them individually.'));
     }
   }, [selectedFiles, showNotice]);
+
+  const compressSelectedFile = useCallback(
+    async (index: number) => {
+      const entry = selectedFiles[index];
+      if (!entry?.file) return;
+      try {
+        const shrunk = await compressSourceGzip(entry.file);
+        setSelectedFiles((current) =>
+          current.map((item, idx) =>
+            idx === index ? { ...item, name: shrunk.name, size: shrunk.size, renamedTo: undefined, file: shrunk } : item,
+          ),
+        );
+      } catch (err) {
+        showNotice('Could not compress', errorMessage(err, 'Try sending the file as-is.'));
+      }
+    },
+    [selectedFiles, showNotice],
+  );
 
   const sendFolder = useCallback(
     async (files: File[], folderName = 'folder') => {
@@ -924,6 +951,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       slice: (start, end) => file.slice(start, end),
     };
     const source = selected.renamedTo ? withRenamedFile(rawSource, selected.renamedTo) : rawSource;
+    recordRecipientChoice(username, source.name);
     void controller
       .initiateTransfer({ toUserId: person.id, file: source })
       .then((snap) => {
@@ -1313,6 +1341,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       renameSelectedFile,
       removeSelectedFile,
       zipBatch,
+      compressSelectedFile,
       sendFolder,
       clearFile,
       startSend,
@@ -1391,6 +1420,7 @@ export function CourierProvider({ children }: { children: ReactNode }) {
       renameSelectedFile,
       removeSelectedFile,
       zipBatch,
+      compressSelectedFile,
       sendFolder,
       clearFile,
       startSend,
