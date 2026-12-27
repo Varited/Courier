@@ -397,6 +397,12 @@ fn resize_pill(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
 /// Moves and sizes the pill window.
 #[cfg(not(target_os = "macos"))]
 fn put_pill(pill: &WebviewWindow, rect: Rect) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        if taskbar::set_bounds(pill.hwnd().map_err(text)?.0, rect) {
+            return Ok(());
+        }
+    }
     let size = tauri::PhysicalSize::new(rect.width, rect.height);
     // GTK never shrinks a fixed-size window below its content's natural size,
     // so on Linux the pill is resizable and pinned by equal limits instead.

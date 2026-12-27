@@ -1,5 +1,6 @@
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
+import { useCloudAiStatus } from '../../lib/ai';
 import { api } from '../../lib/api';
 import { cn } from '../../lib/cn';
 import { getLaunchAtLogin, platformDeviceLabel, setLaunchAtLogin } from '../../lib/platform';
@@ -70,6 +71,7 @@ export function SettingsScreen() {
   const shell = useShell();
   const [launch, setLaunch] = useState<boolean | null>(null);
   const [launchError, setLaunchError] = useState(false);
+  const aiStatus = useCloudAiStatus(store.aiAssist);
 
   useEffect(() => {
     void getLaunchAtLogin()
@@ -247,7 +249,13 @@ export function SettingsScreen() {
         </Row>
         <Row
           label="AI assistant"
-          detail="Use server AI (Hack Club AI) for smarter summaries, renames, and risk checks — sends small previews only, never full files"
+          detail={
+            !store.aiAssist
+              ? 'Using on-device rules only — turn on to enable Hack Club AI previews'
+              : aiStatus?.enabled
+                ? `Connected via server (${aiStatus.model}) — sends small previews only, never full files`
+                : 'Uses server AI (Hack Club AI) when available; falls back to on-device rules automatically'
+          }
         >
           <Switch label="AI assistant" checked={store.aiAssist} onChange={store.setAiAssist} />
         </Row>

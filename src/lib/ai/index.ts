@@ -7,3 +7,4 @@ export * from './compress';
 export * from './ocr';
 export * from './troubleshoot';
 export * from './cloud';
+export * from './useCloudAi';

@@ -10,10 +10,12 @@ import { useShell } from '../../lib/useShell';
 import {
   analyzeRisk,
   evaluateCompression,
+  requestCloudRename,
   suggestBetterName,
   suggestRecipients,
   summarizeBatch,
   summarizeIncomingMetadata,
+  useCloudInspect,
 } from '../../lib/ai';
 import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { isHeld, useCourierStore, type PillMode } from '../../state/courier-store';
@@ -240,6 +242,7 @@ function DropView() {
 
 function ComposeView() {
   const store = useCourierStore();
+  const [aiRenaming, setAiRenaming] = useState(false);
   const files = store.selectedFiles;
   if (files.length === 0) return null;
   const recipientCount = store.recipients.length;
@@ -247,6 +250,20 @@ function ComposeView() {
   const singleCompressHint =
     files.length === 1 && files[0].file ? evaluateCompression(files[0].name, files[0].size) : null;
   const batchSummary = files.length > 1 ? summarizeBatch(files) : null;
+  const askAiRename = () => {
+    if (files.length !== 1 || aiRenaming) return;
+    setAiRenaming(true);
+    void requestCloudRename(
+      store.aiAssist,
+      files[0].renamedTo ?? files[0].name,
+      files[0].file?.type,
+      files[0].file,
+    )
+      .then((res) => {
+        if (res?.suggestedName) store.renameSelectedFile(0, res.suggestedName);
+      })
+      .finally(() => setAiRenaming(false));
+  };
   const sendLabel =
     files.length === 1 && recipientCount <= 1
       ? 'Send'
@@ -271,7 +288,7 @@ function ComposeView() {
               <p className="text-[12px] text-ink-2">{formatBytes(files[0].size)}</p>
             </div>
           </div>
-          {(singleRenameHint || singleCompressHint?.recommended) && (
+          {(singleRenameHint || singleCompressHint?.recommended || store.aiAssist) && (
             <div className="flex flex-wrap gap-1.5 pl-14">
               {singleRenameHint && (
                 <button
@@ -281,6 +298,17 @@ function ComposeView() {
                   className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium text-blue shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover"
                 >
                   <Sparkles size={10} /> Rename to {singleRenameHint.suggestedName}
+                </button>
+              )}
+              {store.aiAssist && (
+                <button
+                  type="button"
+                  disabled={aiRenaming}
+                  onClick={askAiRename}
+                  title="Ask Hack Club AI to suggest a cleaner filename"
+                  className="inline-flex items-center gap-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-medium text-blue shadow-[inset_0_0_0_1px_var(--line)] hover:bg-hover disabled:opacity-60"
+                >
+                  <Sparkles size={10} /> {aiRenaming ? 'Thinking…' : 'AI rename'}
                 </button>
               )}
               {singleCompressHint?.recommended && (
@@ -404,10 +432,18 @@ function IncomingView() {
   const store = useCourierStore();
   const [inspecting, setInspecting] = useState(false);
   const item = store.incoming;
+  const cloud = useCloudInspect(
+    inspecting && Boolean(item),
+    store.aiAssist,
+    item?.fileName ?? '',
+    item?.fileSize ?? 0,
+    item?.mimeType,
+  );
   if (!item) return null;
   const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
   const aiRisk = analyzeRisk(item.fileName, item.fileSize, item.mimeType);
   const summary = summarizeIncomingMetadata(item.fileName, item.fileSize, item.mimeType);
+  const displayScore = cloud.riskScore ?? aiRisk.riskScore;
   const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
     <div className="space-y-3">
@@ -425,7 +461,7 @@ function IncomingView() {
                 </span>
               ) : (
                 <span className={cn('inline-flex items-center gap-0.5 font-medium', blocked ? 'text-red' : 'text-ink')}>
-                  <ShieldAlert size={12} /> {blocked ? 'Blocked' : `Risk ${aiRisk.riskScore}`}
+                  <ShieldAlert size={12} /> {blocked ? 'Blocked' : `Risk ${displayScore}`}
                 </span>
               )}
             </span>
@@ -434,8 +470,16 @@ function IncomingView() {
       </BorderBeam>
       {inspecting && (
         <div className="rounded-xl bg-raised p-2.5 text-[12px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-          <p className="font-semibold text-ink">{summary.headline}</p>
-          <p className="mt-0.5">{aiRisk.explanation}</p>
+          <p className="font-semibold text-ink">
+            {cloud.summary ?? summary.headline}
+            {cloud.model && (
+              <span className="ml-1.5 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
+                AI
+              </span>
+            )}
+          </p>
+          <p className="mt-0.5">{cloud.explanation ?? aiRisk.explanation}</p>
+          {cloud.loading && <p className="mt-0.5">Checking with server AI…</p>}
           {summary.details.map((d, i) => (
             <p key={`d-${i}`} className="mt-0.5">{d}</p>
           ))}

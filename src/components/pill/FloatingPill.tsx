@@ -118,6 +118,7 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const shape = pillShape(mode, shell.pill, contentHeight, transfer !== null, upright);
   const frame = windowSize(shape, shell.pill);
   const durationMs = reduceMotion ? CALM_MS : MORPH.durationMs;
+  const closeDurationMs = reduceMotion ? CALM_MS : 280;
 
   // Grow immediately before the shape needs room; shrink once after the morph
   // finishes. Skip redundant resizes so the pill never bounces or flickers.
@@ -135,10 +136,10 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
     const timer = window.setTimeout(() => {
       lastFrame.current = frame;
       void resizePillWindow(frame.width, frame.height);
-    }, durationMs + 60);
+    }, (open ? durationMs : closeDurationMs) + 60);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [native, frame.width, frame.height, durationMs]);
+  }, [native, frame.width, frame.height, durationMs, closeDurationMs, open]);
 
   useEffect(() => {
     if (!native || style !== 'glass') return;
@@ -207,8 +208,10 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
   const verdict = mode === 'delivered' ? 'good' : mode === 'notice' ? 'bad' : undefined;
   const morph =
     reduceMotion || (style === 'glass' && native)
-      ? { duration: durationMs / 1000, ease: MORPH.ease }
-      : { type: 'spring' as const, stiffness: 420, damping: open ? 31 : 36, mass: 0.9 };
+      ? { duration: (open ? durationMs : closeDurationMs) / 1000, ease: MORPH.ease }
+      : open
+        ? { type: 'spring' as const, stiffness: 420, damping: 34, mass: 0.9 }
+        : { duration: closeDurationMs / 1000, ease: MORPH.ease };
 
   return (
     <motion.div
@@ -232,7 +235,7 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
         </>
       )}
       <motion.div
-        className={cn('pill-surface absolute inset-0 overflow-hidden', style === 'glass' && !native && 'lens')}
+        className={cn('pill-surface isolate absolute inset-0 overflow-hidden', style === 'glass' && !native && 'lens')}
         initial={false}
         animate={{
           borderTopLeftRadius: notched ? 0 : shape.radius,
@@ -307,8 +310,9 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
                 'num flex items-center gap-1.5 whitespace-nowrap font-semibold',
                 standing ? 'flex-col text-[12px]' : 'text-[13px]',
               )}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.8 }}
+              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.16, delay: reduceMotion ? 0 : 0.12, ease: MORPH.ease }}
             >
               {transfer ? (
                 <>
@@ -343,14 +347,14 @@ function Pill({ reduceMotion }: { reduceMotion: boolean }) {
               <motion.div
                 key={mode}
                 className={cn('absolute inset-x-0', rising ? 'bottom-0' : 'top-0')}
-                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: 'blur(8px)', scale: 0.96 }}
-                animate={reduceMotion ? { opacity: 1 } : { opacity: 1, filter: 'blur(0px)', scale: 1 }}
+                initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: rising ? 6 : -6, scale: 0.98 }}
+                animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0, scale: 1 }}
                 exit={{
                   opacity: 0,
-                  ...(!reduceMotion && { filter: 'blur(8px)', scale: 0.98 }),
-                  transition: { duration: 0.13 },
+                  ...(!reduceMotion && { scale: 0.98 }),
+                  transition: { duration: 0.1, ease: MORPH.ease },
                 }}
-                transition={{ duration: 0.28, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.22, delay: reduceMotion ? 0 : 0.05, ease: [0.22, 1, 0.36, 1] }}
               >
                 <MotionConfig reducedMotion={within}>
                   <PillDialogContext.Provider value={fileDialogOpen}>

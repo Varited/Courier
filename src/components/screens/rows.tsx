@@ -3,7 +3,13 @@ import { useState } from 'react';
 import { formatBytes, formatDay, formatEta, formatSpeed } from '../../lib/format';
 import type { InboxItem, TransferItem } from '../../lib/model';
 import { openFileLocation } from '../../lib/platform';
-import { analyzeRisk, explainTransferError, summarizeIncomingMetadata } from '../../lib/ai';
+import {
+  analyzeRisk,
+  explainTransferError,
+  summarizeIncomingMetadata,
+  useCloudInspect,
+  useCloudTroubleshoot,
+} from '../../lib/ai';
 import { scanFileMetadata, shouldBlockIncoming } from '../../lib/transfer/firewall';
 import { useShell } from '../../lib/useShell';
 import type { TransferState } from '../../lib/transfer/types';
@@ -29,6 +35,8 @@ export function InboxRow({ item }: { item: InboxItem }) {
   const verdict = scanFileMetadata(item.fileName, item.fileSize, item.mimeType);
   const aiRisk = analyzeRisk(item.fileName, item.fileSize, item.mimeType);
   const summary = summarizeIncomingMetadata(item.fileName, item.fileSize, item.mimeType);
+  const cloud = useCloudInspect(inspecting, store.aiAssist, item.fileName, item.fileSize, item.mimeType);
+  const displayScore = cloud.riskScore ?? aiRisk.riskScore;
   const blocked = shouldBlockIncoming(verdict, store.firewallPolicy);
   return (
     <div className="py-3">
@@ -41,7 +49,7 @@ export function InboxRow({ item }: { item: InboxItem }) {
           </span>
         ) : (
           <span className={`hidden items-center gap-1 text-[12px] font-medium sm:flex ${blocked ? 'text-red' : 'text-ink'}`}>
-            <ShieldAlert size={14} aria-hidden="true" /> {blocked ? 'Blocked' : `Risk ${aiRisk.riskScore}`}
+            <ShieldAlert size={14} aria-hidden="true" /> {blocked ? 'Blocked' : `Risk ${displayScore}`}
           </span>
         )}
         <Button small kind="quiet" onClick={() => setInspecting((v) => !v)}>
@@ -56,8 +64,16 @@ export function InboxRow({ item }: { item: InboxItem }) {
       </div>
       {inspecting && (
         <div className="mt-2 ml-13 rounded-xl bg-raised p-3 text-[13px] text-ink-2 shadow-[inset_0_0_0_1px_var(--line)]">
-          <p className="font-semibold text-ink">{summary.headline}</p>
-          <p className="mt-0.5">{aiRisk.explanation}</p>
+          <p className="font-semibold text-ink">
+            {cloud.summary ?? summary.headline}
+            {cloud.model && (
+              <span className="ml-2 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
+                AI
+              </span>
+            )}
+          </p>
+          <p className="mt-0.5">{cloud.explanation ?? aiRisk.explanation}</p>
+          {cloud.loading && <p className="mt-0.5 text-[12px] text-ink-2">Checking with server AI…</p>}
           {summary.details.map((d, i) => (
             <p key={`d-${i}`} className="mt-0.5">{d}</p>
           ))}
@@ -73,6 +89,12 @@ export function TransferRow({ item }: { item: TransferItem }) {
   const percent = percentOf(item);
   const running = isRunning(item);
   const held = isHeld(item);
+  const cloudTip = useCloudTroubleshoot(
+    item.state === 'failed' && Boolean(item.error),
+    store.aiAssist,
+    item.fileName,
+    item.error,
+  );
   // Until bytes move, or a fallback was needed, a route is only a guess.
   const routeKnown = item.state === 'transferring' || item.state === 'completed' || item.route !== 'direct';
   return (
@@ -132,7 +154,12 @@ export function TransferRow({ item }: { item: TransferItem }) {
             {item.error}
           </p>
           <p className="mt-0.5 text-[12px] text-ink-2">
-            Tip: {explainTransferError(item.error).action}
+            Tip: {cloudTip.tip ?? explainTransferError(item.error).action}
+            {cloudTip.model && (
+              <span className="ml-1.5 rounded-full bg-hover px-1.5 py-0.5 text-[10px] font-medium text-ink-2">
+                AI
+              </span>
+            )}
           </p>
         </div>
       )}

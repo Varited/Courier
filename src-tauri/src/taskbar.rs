@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetSystemMetrics, GetWindow, GetWindowRect, IsWindowVisible,
     SetWindowPos, GW_HWNDPREV, HWND_TOPMOST, SM_CXSCREEN, SM_CYSCREEN, SM_SWAPBUTTON,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
 };
 
 use crate::shell::{Dock, Rect};
@@ -95,6 +95,23 @@ pub fn covered_by_full_screen() -> bool {
     // SAFETY: `state` outlives the call.
     let ok = unsafe { SHQueryUserNotificationState(&mut state) } >= 0;
     ok && matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
+}
+
+/// Moves and resizes the pill window atomically so Windows never paints an
+/// intermediate frame with the new size at the old position (or vice versa).
+pub fn set_bounds(pill: HWND, rect: Rect) -> bool {
+    // SAFETY: window handle is valid for the live pill window; flags preserve z-order and focus.
+    unsafe {
+        SetWindowPos(
+            pill,
+            std::ptr::null_mut(),
+            rect.x.round() as i32,
+            rect.y.round() as i32,
+            rect.width.round().max(1.0) as i32,
+            rect.height.round().max(1.0) as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        ) != 0
+    }
 }
 
 /// Re-asserts topmost z-order without stealing focus or moving the pill, so it
