@@ -85,11 +85,17 @@ async fn ice_servers_endpoint_returns_google_stun_and_metered_turn() {
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let servers = json["ice_servers"].as_array().unwrap();
-    assert_eq!(servers.len(), 2);
+    assert_eq!(servers.len(), 4);
     assert_eq!(servers[0]["urls"], "stun:stun.l.google.com:19302");
     assert_eq!(servers[1]["urls"], "turn:a.relay.metered.ca:80");
     assert_eq!(servers[1]["username"], "test-user");
     assert_eq!(servers[1]["credential"], "test-pass");
+    assert_eq!(servers[2]["urls"], "turn:a.relay.metered.ca:443?transport=tcp");
+    assert_eq!(servers[2]["username"], "test-user");
+    assert_eq!(servers[2]["credential"], "test-pass");
+    assert_eq!(servers[3]["urls"], "turns:a.relay.metered.ca:443?transport=tcp");
+    assert_eq!(servers[3]["username"], "test-user");
+    assert_eq!(servers[3]["credential"], "test-pass");
 }
 
 #[tokio::test]
