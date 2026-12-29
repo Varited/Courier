@@ -7,3 +7,5 @@ target/
 Thumbs.db
 src-tauri/gen/
 *.tsbuildinfo
+docs/.vitepress/cache/
+docs/.vitepress/dist/
