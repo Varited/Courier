@@ -58,40 +58,40 @@
 }
 
 .dark {
-  --courier-window: #0a111e;
-  --courier-sheet: #101a2b;
-  --courier-raised: #18243a;
-  --courier-ink: #eaf0f9;
-  --courier-ink-2: #9aabc6;
-  --courier-line: rgba(206, 222, 248, 0.13);
-  --courier-hover: rgba(206, 222, 248, 0.07);
-  --courier-blue: #7fabff;
-  --courier-on-blue: #0a1730;
-  --courier-red: #ff7468;
-  --courier-ok: #58d6a0;
+  --courier-window: #0b1322;
+  --courier-sheet: #0e1729;
+  --courier-raised: #162238;
+  --courier-ink: #f1f5fc;
+  --courier-ink-2: #a5b4cf;
+  --courier-line: rgba(186, 208, 245, 0.16);
+  --courier-hover: rgba(186, 208, 245, 0.08);
+  --courier-blue: #6fa2ff;
+  --courier-on-blue: #091429;
+  --courier-red: #ff7064;
+  --courier-ok: #4ad89d;
   --courier-edge-red: #ff6055;
   --courier-edge-blue: #5b8dff;
-  --courier-edge-paper: #eaf0f9;
-  --courier-sky-line: #6c98ee;
-  --courier-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px rgba(0, 0, 0, 0.24);
-  --courier-shadow-2: 0 2px 8px rgba(0, 0, 0, 0.4), 0 28px 70px rgba(0, 0, 0, 0.55);
+  --courier-edge-paper: #eef3fb;
+  --courier-sky-line: #7ea8ff;
+  --courier-shadow-1: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 8px 24px rgba(2, 6, 18, 0.36);
+  --courier-shadow-2: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 18px 48px rgba(2, 6, 18, 0.5);
 
   --vp-c-bg: var(--courier-sheet);
   --vp-c-bg-alt: var(--courier-window);
   --vp-c-bg-elv: var(--courier-raised);
-  --vp-c-bg-soft: #152238;
+  --vp-c-bg-soft: #131f34;
 
   --vp-c-text-1: var(--courier-ink);
   --vp-c-text-2: var(--courier-ink-2);
-  --vp-c-text-3: rgba(154, 171, 198, 0.72);
+  --vp-c-text-3: rgba(165, 180, 207, 0.72);
 
   --vp-c-brand-1: var(--courier-blue);
   --vp-c-brand-2: #5b8dff;
-  --vp-c-brand-3: #a6c5ff;
-  --vp-c-brand-soft: rgba(127, 171, 255, 0.14);
+  --vp-c-brand-3: #99beff;
+  --vp-c-brand-soft: rgba(111, 162, 255, 0.15);
 
-  --vp-home-hero-name-background: linear-gradient(135deg, #eaf0f9 0%, #7fabff 60%, #ff7468 100%);
-  --vp-home-hero-image-background-image: radial-gradient(circle at 50% 50%, rgba(127, 171, 255, 0.2), rgba(255, 96, 85, 0.09) 55%, transparent 75%);
+  --vp-home-hero-name-background: linear-gradient(135deg, #f3f7ff 0%, #7aaaff 58%, #ff7a6e 100%);
+  --vp-home-hero-image-background-image: radial-gradient(circle at 50% 50%, rgba(111, 162, 255, 0.22), rgba(255, 106, 94, 0.1) 55%, transparent 75%);
 }
 
 html {
@@ -124,6 +124,15 @@ html.is-theme-waving *::after {
 }
 
 /* Centered Hero */
+.VPHome {
+  position: relative;
+}
+
+.VPHome > *:not(.hero-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
 .VPHero .container {
   text-align: center;
 }

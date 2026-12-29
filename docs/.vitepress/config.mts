@@ -2,7 +2,7 @@ import { defineConfig } from 'vitepress';
 
 export default defineConfig({
   title: 'Courier',
-  description: 'A quiet, fast desktop app for sending files to people you know — straight from a floating pill.',
+  description: 'Send files to people you know.',
   base: '/Courier/',
   cleanUrls: true,
   lastUpdated: true,

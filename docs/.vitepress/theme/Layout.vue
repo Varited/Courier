@@ -2,6 +2,9 @@
 import DefaultTheme from 'vitepress/theme';
 import { useData, useRoute } from 'vitepress';
 import { nextTick, provide, onMounted, onUnmounted, watch } from 'vue';
+import TechStrip from './components/TechStrip.vue';
+import SyntaxHacksTag from './components/SyntaxHacksTag.vue';
+import HeroBackdrop from './components/HeroBackdrop.vue';
 
 const { Layout } = DefaultTheme;
 const { isDark } = useData();
@@ -151,6 +154,15 @@ watch(
 
 <template>
   <Layout>
+    <template #home-hero-before>
+      <HeroBackdrop />
+    </template>
+    <template #home-hero-after>
+      <TechStrip />
+    </template>
+    <template #layout-bottom>
+      <SyntaxHacksTag />
+    </template>
     <template #doc-before>
       <div :key="route.path" class="courier-page-transition"></div>
     </template>
