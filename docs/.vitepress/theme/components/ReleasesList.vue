@@ -30,6 +30,29 @@ const releases = ref<GitHubRelease[]>([]);
 const expandedIds = ref<Record<number, boolean>>({});
 
 const latest = computed(() => releases.value[0] ?? null);
+const visitorOs = ref<OsKind>('other');
+
+/** The installer most people on this system want, or null if we cannot tell. */
+const suggested = computed(() => {
+  const wanted: Partial<Record<OsKind, string>> = {
+    windows: '.exe',
+    macos: '.dmg',
+    linux: '.appimage',
+    android: '.apk',
+  };
+  const ext = wanted[visitorOs.value];
+  return (ext && latest.value?.assets.find((a) => a.name.toLowerCase().endsWith(ext))) || null;
+});
+
+function detectVisitorOs(): OsKind {
+  const ua = navigator.userAgent;
+  if (/iPhone|iPad|iPod/.test(ua)) return 'other';
+  if (/Android/.test(ua)) return 'android';
+  if (/Windows/.test(ua)) return 'windows';
+  if (/Mac/.test(ua)) return 'macos';
+  if (/Linux/.test(ua)) return 'linux';
+  return 'other';
+}
 const previous = computed(() => releases.value.slice(1));
 
 function toggleExpand(id: number) {
@@ -89,7 +112,8 @@ function inlineMd(text: string): string {
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
 }
 
 function renderMarkdown(body?: string): string {
@@ -141,6 +165,7 @@ function renderMarkdown(body?: string): string {
 }
 
 onMounted(async () => {
+  visitorOs.value = detectVisitorOs();
   try {
     const res = await fetch(API_URL, {
       headers: { Accept: 'application/vnd.github+json' },
@@ -158,10 +183,10 @@ onMounted(async () => {
 
 <template>
   <div class="releases-wrap">
-    <div v-if="loading" class="courier-card status-msg">Loading releases…</div>
-    <div v-else-if="error" class="courier-card status-msg">
+    <div v-if="loading" class="status-msg">Loading releases…</div>
+    <div v-else-if="error" class="status-msg">
       <p>{{ error }}</p>
-      <a class="gh-notes-link" href="https://github.com/Varited/Courier/releases" target="_blank" rel="noopener">
+      <a class="gh-notes-link plain" href="https://github.com/Varited/Courier/releases" target="_blank" rel="noopener">
         <span>View on GitHub Releases</span>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M7 7h10v10" />
@@ -169,7 +194,7 @@ onMounted(async () => {
         </svg>
       </a>
     </div>
-    <div v-else-if="!latest" class="courier-card status-msg">
+    <div v-else-if="!latest" class="status-msg">
       No published releases yet.
       <a href="https://github.com/Varited/Courier/releases" target="_blank" rel="noopener">View on GitHub</a>.
     </div>
@@ -186,7 +211,7 @@ onMounted(async () => {
           <div class="release-body-col">
             <div class="latest-title-row">
               <h2 class="release-title">{{ latest.name || latest.tag_name }}</h2>
-              <a class="gh-notes-link" :href="latest.html_url" target="_blank" rel="noopener">
+              <a class="gh-notes-link plain" :href="latest.html_url" target="_blank" rel="noopener">
                 <span>GitHub</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M7 7h10v10" />
@@ -195,9 +220,14 @@ onMounted(async () => {
               </a>
             </div>
 
+            <p v-if="suggested" class="suggested">
+              <a class="c-btn" :href="suggested.browser_download_url">Download for {{ assetLabel(suggested.name).title }}</a>
+              <span>{{ assetLabel(suggested.name).ext }}, {{ formatBytes(suggested.size) }}</span>
+            </p>
+
             <ul v-if="latest.assets?.length" class="asset-grid">
               <li v-for="asset in latest.assets" :key="asset.id">
-                <a class="asset-btn" :href="asset.browser_download_url" rel="noopener">
+                <a class="asset-btn plain" :href="asset.browser_download_url" rel="noopener">
                   <span class="os-icon" aria-hidden="true">
                     <svg v-if="detectOs(asset.name) === 'windows'" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M3 5.5L10.5 4.4V11.5H3V5.5ZM11.5 4.25L21 2.9V11.5H11.5V4.25ZM3 12.5H10.5V19.6L3 18.5V12.5ZM11.5 12.5H21V21.1L11.5 19.75V12.5Z" />
@@ -239,7 +269,7 @@ onMounted(async () => {
         <h3 class="prev-heading">Previous releases</h3>
         <div class="prev-list">
           <div v-for="rel in previous" :key="rel.id" class="prev-row">
-            <div class="prev-summary" @click="toggleExpand(rel.id)">
+            <button type="button" class="prev-summary" :aria-expanded="!!expandedIds[rel.id]" @click="toggleExpand(rel.id)">
               <div class="prev-left">
                 <span class="version-pill muted">{{ rel.tag_name }}</span>
                 <span class="prev-name">{{ rel.name || rel.tag_name }}</span>
@@ -250,11 +280,11 @@ onMounted(async () => {
                   <path d="m6 9 6 6 6-6" />
                 </svg>
               </div>
-            </div>
+            </button>
             <div v-if="expandedIds[rel.id]" class="prev-details">
               <ul v-if="rel.assets?.length" class="asset-grid compact">
                 <li v-for="asset in rel.assets" :key="asset.id">
-                  <a class="asset-btn" :href="asset.browser_download_url" rel="noopener">
+                  <a class="asset-btn plain" :href="asset.browser_download_url" rel="noopener">
                     <span class="asset-info">
                       <span class="asset-name">{{ assetLabel(asset.name).title }}</span>
                       <span class="asset-sub">
@@ -265,7 +295,7 @@ onMounted(async () => {
                   </a>
                 </li>
               </ul>
-              <a class="gh-notes-link" :href="rel.html_url" target="_blank" rel="noopener">
+              <a class="gh-notes-link plain" :href="rel.html_url" target="_blank" rel="noopener">
                 <span>View release notes on GitHub</span>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M7 7h10v10" />
@@ -281,252 +311,41 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.releases-wrap {
-  margin-top: 24px;
-}
-
-.latest-section {
-  padding: 24px;
-  border-radius: 16px;
-  background: var(--courier-raised);
-  border: 1px solid var(--courier-line);
-  box-shadow: var(--courier-shadow-1);
-}
-
-.release-header {
-  display: grid;
-  grid-template-columns: 140px 1fr;
-  gap: 24px;
-  align-items: start;
-}
-
-.release-meta-col {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.version-pill {
-  display: inline-block;
-  font-family: var(--vp-font-family-base);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--vp-c-brand-soft);
-  color: var(--courier-blue);
-}
-
-.version-pill.muted {
-  background: var(--vp-c-bg-soft);
-  color: var(--courier-ink-2);
-}
-
-.release-date {
-  font-size: 12.5px;
-  color: var(--courier-ink-2);
-}
-
-.pre-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--vp-c-warning-soft);
-  color: var(--vp-c-warning-1);
-}
-
-.latest-title-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.release-title {
-  margin: 0 !important;
-  padding: 0 !important;
-  border: none !important;
-  font-size: 22px !important;
-}
-
-.gh-notes-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--courier-blue);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.asset-grid {
-  list-style: none !important;
-  padding: 0 !important;
-  margin: 18px 0 0 !important;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 10px;
-}
-
-.asset-grid > li {
-  margin: 0 !important;
-}
-
-.asset-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--courier-line);
-  background: var(--vp-c-bg-soft);
-  color: var(--courier-ink) !important;
-  text-decoration: none !important;
-  transform-style: preserve-3d;
-  will-change: transform;
-  transition:
-    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 0.2s ease,
-    box-shadow 0.2s ease,
-    background-color 0.2s ease;
-}
-
-.asset-btn:hover {
-  border-color: var(--courier-blue);
-  background: var(--courier-raised);
-  box-shadow: var(--courier-shadow-1);
-}
-
-.os-icon {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--courier-raised);
-  border: 1px solid var(--courier-line);
-  color: var(--courier-ink);
-  flex-shrink: 0;
-}
-
-.asset-info {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.asset-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--courier-ink);
-  line-height: 1.2;
-}
-
-.asset-sub {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--courier-ink-2);
-}
-
-.asset-ext {
-  font-family: var(--vp-font-family-base);
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  color: var(--courier-blue);
-}
-
-.release-notes {
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--courier-line);
-}
-
-.note-line {
-  margin: 4px 0 !important;
-  font-size: 13.5px;
-  color: var(--courier-ink-2);
-  line-height: 1.55;
-}
-
-.previous-section {
-  margin-top: 36px;
-}
-
-.prev-heading {
-  font-size: 15px !important;
-  font-weight: 600;
-  color: var(--courier-ink-2);
-  margin: 0 0 12px !important;
-}
-
-.prev-list {
-  border: 1px solid var(--courier-line);
-  border-radius: 12px;
-  background: var(--courier-raised);
-  overflow: hidden;
-}
-
-.prev-row + .prev-row {
-  border-top: 1px solid var(--courier-line);
-}
-
-.prev-summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-}
-
-.prev-summary:hover {
-  background: var(--courier-hover);
-}
-
-.prev-left,
-.prev-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.prev-name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--courier-ink);
-}
-
-.chevron {
-  font-size: 12px;
-  color: var(--courier-ink-2);
-  transition: transform 0.2s ease;
-}
-
-.chevron.open {
-  transform: rotate(180deg);
-}
-
-.prev-details {
-  padding: 0 16px 16px;
-}
-
-.asset-grid.compact {
-  margin: 4px 0 12px !important;
-}
-
-@media (max-width: 680px) {
-  .release-header {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-}
+.releases-wrap { margin-top: 24px; }
+.status-msg { padding: 32px; border-radius: var(--r-tile); background: var(--c-tile); }
+.latest-section { padding: clamp(24px, 4vw, 44px); border-radius: var(--r-tile); background: var(--c-tile); }
+.release-meta-col { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.version-pill { display: none; }
+.release-date { color: var(--c-ink-2); font-size: 15px; }
+.pre-badge { padding: 2px 10px; border-radius: 99px; background: var(--vp-custom-block-warning-bg); color: var(--c-warn); font-size: 13px; }
+.latest-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.release-title { margin: 0 !important; font-size: clamp(34px, 5vw, 52px) !important; letter-spacing: -0.03em !important; }
+.gh-notes-link { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--c-blue); font-size: 15px; white-space: nowrap; text-decoration: none !important; }
+.gh-notes-link:hover span { text-decoration: underline; text-underline-offset: 3px; }
+.suggested { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 22px 0 0 !important; }
+.suggested a { color: #fff !important; text-decoration: none !important; }
+.suggested span { color: var(--c-ink-2); font-size: 15px; }
+.asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 26px 0 0 !important; padding: 0 !important; list-style: none !important; }
+.asset-grid > li { margin: 0 !important; }
+.asset-btn { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; border-radius: var(--r-card); background: var(--c-raised); color: var(--c-ink) !important; text-decoration: none !important; transition: box-shadow 0.2s; }
+.asset-btn:hover { box-shadow: 0 0 0 2px var(--c-action); }
+.os-icon { flex: none; display: grid; }
+.asset-name, .asset-sub { display: block; line-height: 1.35; }
+.asset-name { font-size: 15px; font-weight: 600; }
+.asset-sub { color: var(--c-ink-2); font-size: 13px; }
+.asset-ext { margin-right: 8px; }
+.release-notes { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--c-line); overflow-wrap: anywhere; }
+.release-notes :deep(:is(h3, h4, h5, h6)) { margin: 18px 0 6px; font-size: 17px; font-weight: 600; }
+.release-notes :deep(:is(p, li)) { font-size: 15px; }
+.previous-section { margin-top: 56px; }
+.prev-heading { margin: 0 0 8px !important; font-size: 24px !important; }
+.prev-row { border-top: 1px solid var(--c-line); }
+.prev-summary { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 58px; color: var(--c-ink); font-size: 17px; text-align: left; }
+.prev-left, .prev-right { display: flex; align-items: center; gap: 12px; }
+.prev-name { font-weight: 500; }
+.chevron { color: var(--c-ink-2); transition: transform 0.3s var(--ease); }
+.chevron.open { transform: rotate(180deg); }
+.prev-details { padding-bottom: 20px; }
+.compact { margin: 4px 0 12px !important; }
+.compact .asset-btn { background: var(--c-tile); }
 </style>

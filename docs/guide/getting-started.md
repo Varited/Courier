@@ -1,35 +1,58 @@
-# Quick Start
+---
+description: Install Courier, create an account, add someone, and send your first file.
+---
 
-## 1. Install Courier
+# Quick start
 
-Download the installer for your OS from [Releases](/releases):
+Install Courier, add one person, and send them something. You both need an account.
 
-- **Windows:** Run the `.exe` or `.msi` installer.
-- **macOS:** Open the `.dmg` and drag Courier to **Applications**.
-- **Linux:** Install the `.deb` package or run the `.AppImage`.
-- **Android:** Install the `.apk`.
+## Install
 
-## 2. Create an account
+Get the latest version from the [download page](/releases).
 
-1. Pick a **username**. Friends use this to find you.
-2. Enter your **email** and **password**. Your email is only used for sign-in and verification.
-3. Verify your email (if enabled on your server) and sign in.
+| System | File | What to do |
+|---|---|---|
+| Windows | `.exe` or `.msi` | Run the installer. |
+| macOS | `.dmg` | Open it and drag Courier to **Applications**. |
+| Linux | `.deb` or `.AppImage` | Install the package, or make the AppImage executable and run it. |
+| Android | `.apk` | Open the file and allow the install when asked. |
 
-Signing in registers your current device. You can use the same account on multiple devices.
+The first time it opens, Courier plays a short tour with a practice send. You can replay it from **Settings → Welcome**.
 
-## 3. Add a connection
+## Create an account
 
-1. Open **Connections** in the main window.
-2. Enter the person's **exact username**.
-3. Send a connection request.
+<div class="steps">
 
-Once they accept, you can see when they are online and send files to each other.
+1. Pick a **username**. Use 3 to 32 lowercase letters, numbers, or underscores. This is what you give people so they can find you.
+2. Enter your **email** and a **password** of at least 8 characters. Other people never see your email.
+3. Verify your email if you are asked to, then sign in.
 
-## 4. Send a file
+</div>
 
-1. Drag a file onto the **floating pill**.
-2. Pick one or more connected people.
-3. Click **Send**.
-4. They receive a request and choose **Accept** or **Decline**.
+You can sign in on more than one device. Your connections come with you.
 
-Collapsing the pill does not cancel an active transfer.
+## Add someone
+
+<div class="steps">
+
+1. Ask them for their exact username. Courier has no directory to search.
+2. Open **Connections** and type it in.
+3. Send the request. Once they accept, you can send files both ways.
+
+</div>
+
+## Send a file
+
+<div class="steps">
+
+1. Drag a file onto the floating pill. You can also click the pill and choose **Choose files**.
+2. Pick who gets it. People who are online come first.
+3. Press **Send**. They choose **Accept** or **Decline**.
+
+</div>
+
+If they are offline, Courier encrypts the file and holds it for up to 7 days.
+
+::: tip Try it here first
+The [floating pill guide](/guide/floating-pill) has a working model of the pill you can drop a file on.
+:::

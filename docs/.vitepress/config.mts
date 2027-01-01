@@ -9,8 +9,13 @@ export default defineConfig({
 
   head: [
     ['link', { rel: 'icon', type: 'image/png', href: '/Courier/logo.png' }],
-    ['meta', { name: 'theme-color', content: '#1c55d6' }],
+    ['meta', { name: 'theme-color', content: '#ffffff', media: '(prefers-color-scheme: light)' }],
+    ['meta', { name: 'theme-color', content: '#000000', media: '(prefers-color-scheme: dark)' }],
   ],
+
+  markdown: {
+    theme: { light: 'github-light', dark: 'github-dark' },
+  },
 
   themeConfig: {
     logo: {
@@ -24,62 +29,69 @@ export default defineConfig({
     },
 
     nav: [
-      { text: 'User Guide', link: '/guide/getting-started', activeMatch: '/guide/' },
-      { text: 'Floating Pill', link: '/guide/floating-pill' },
+      { text: 'Guide', link: '/guide/', activeMatch: '/guide/' },
       { text: 'Developers', link: '/dev/architecture', activeMatch: '/dev/' },
-      { text: 'Releases', link: '/releases' },
+      { text: 'Download', link: '/releases' },
     ],
 
     sidebar: {
       '/guide/': [
         {
-          text: 'Getting Started',
+          text: 'Get started',
           items: [
-            { text: 'Quick Start', link: '/guide/getting-started' },
-            { text: 'Accounts & Connections', link: '/guide/accounts-and-connections' },
+            { text: 'Overview', link: '/guide/' },
+            { text: 'Quick start', link: '/guide/getting-started' },
           ],
         },
         {
-          text: 'Using Courier',
+          text: 'Use Courier',
           items: [
-            { text: 'The Floating Pill', link: '/guide/floating-pill' },
-            { text: 'Sending & Receiving Files', link: '/guide/sending-and-receiving' },
-            { text: 'Hybrid & Offline Delivery', link: '/guide/hybrid-delivery' },
-            { text: 'Full App & Settings', link: '/guide/app-and-settings' },
+            { text: 'The floating pill', link: '/guide/floating-pill' },
+            { text: 'Sending and receiving', link: '/guide/sending-and-receiving' },
+            { text: 'Delivery routes', link: '/guide/hybrid-delivery' },
+            { text: 'Accounts and connections', link: '/guide/accounts-and-connections' },
+            { text: 'App and settings', link: '/guide/app-and-settings' },
           ],
         },
         {
-          text: 'Trust & Safety',
+          text: 'Trust',
           items: [
-            { text: 'Privacy & Security', link: '/guide/privacy-and-security' },
+            { text: 'File safety', link: '/guide/file-safety' },
+            { text: 'Privacy and security', link: '/guide/privacy-and-security' },
           ],
+        },
+        {
+          text: 'Help',
+          items: [{ text: 'Troubleshooting', link: '/guide/troubleshooting' }],
         },
       ],
       '/dev/': [
         {
-          text: 'Architecture',
+          text: 'Understand',
           items: [
-            { text: 'Overview', link: '/dev/architecture' },
-            { text: 'Shared Contracts', link: '/dev/contracts' },
+            { text: 'Architecture', link: '/dev/architecture' },
+            { text: 'Desktop shell', link: '/dev/desktop-shell' },
+            { text: 'Frontend and pill', link: '/dev/frontend' },
+            { text: 'Server and signaling', link: '/dev/backend' },
+            { text: 'Transfer engine', link: '/dev/transfer-engine' },
           ],
         },
         {
-          text: 'Layers',
+          text: 'Reference',
           items: [
-            { text: 'Desktop Shell (Tauri)', link: '/dev/desktop-shell' },
-            { text: 'Frontend & Pill UI', link: '/dev/frontend' },
-            { text: 'Backend & Signaling', link: '/dev/backend' },
-            { text: 'Transfer Engine', link: '/dev/transfer-engine' },
+            { text: 'API reference', link: '/dev/api' },
+            { text: 'Contracts', link: '/dev/contracts' },
+            { text: 'Configuration', link: '/dev/configuration' },
           ],
         },
         {
-          text: 'Operations',
-          items: [
-            { text: 'Self-Hosting & Code Signing', link: '/dev/self-hosting' },
-          ],
+          text: 'Run it',
+          items: [{ text: 'Self-hosting', link: '/dev/self-hosting' }],
         },
       ],
     },
+
+    outline: { level: [2, 3], label: 'On this page' },
 
     socialLinks: [
       { icon: 'github', link: 'https://github.com/Varited/Courier' },
@@ -88,11 +100,6 @@ export default defineConfig({
     editLink: {
       pattern: 'https://github.com/Varited/Courier/edit/main/docs/:path',
       text: 'Edit this page on GitHub',
-    },
-
-    footer: {
-      message: 'Built by Motocite, Tanaymetry, and UnaverageDeveloper.',
-      copyright: 'Courier · Open Source on GitHub',
     },
   },
 });

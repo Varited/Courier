@@ -1,24 +1,39 @@
-# The Floating Pill
+---
+description: What the Courier pill does, where it sits on each system, and how to move it.
+---
 
-The floating pill sits on your screen so you can send or accept a file without opening a full window.
+# The floating pill
 
-## Platform behavior
+A small control that stays on your screen, so you can send or accept a file without opening the app.
 
-| Platform | Behavior |
+<PillDemo />
+
+## Where it sits
+
+| System | Where you find it |
 |---|---|
-| **macOS** | Uses native Liquid Glass or vibrancy and tucks beside the notch or top edge. |
-| **Windows** | Docks to the taskbar by default. Drag it off to float anywhere, or drop it back to dock. |
-| **Linux** | Floats above windows, with a solid fallback if no compositor is running. |
-| **Android** | Renders as an in-app bar above the bottom navigation. |
+| macOS | Beside the notch, or at the top edge on a Mac without one. |
+| Windows | On the taskbar. Drag it off to float it anywhere, and drop it back to dock. |
+| Linux | Floating above your windows. |
+| Android | Inside the app, above the bottom navigation. |
 
-Desktop builds remember the pill's last position across restarts.
+A floating pill can also stand on its end. Click the pill and use the turn button, or switch on **Settings → Upright pill**.
 
-## Pill states
+::: info Keeping its place after a restart
+A pill you moved goes back to its starting position by default. To keep it where you left it, switch on **Settings → Remember my pill position after startup**.
+:::
 
-- **Idle:** Compact pill with the plane icon and online indicator.
-- **Expanded:** Shows online connections, recent activity, and a shortcut to the main window.
-- **Drop:** Opens when you drag one or more files onto the pill.
-- **Send to:** Lists online connections first so you can pick one or more recipients.
-- **Transferring:** Shows progress, speed, ETA, and a cancel button. Collapsing the pill does not stop a transfer.
-- **For you:** Shows incoming requests with sender, file name, size, safety check status, and **Accept** / **Decline** buttons.
-- **Delivered / On hold:** Confirms delivery with an **Open location** button, or notes that an offline copy is waiting for the recipient.
+## What it shows
+
+| State | What you see |
+|---|---|
+| Resting | The compact pill. |
+| Open | Your people, **Choose files**, a button to send a folder, and a shortcut to the app. |
+| Dropping | An open envelope while you hold a file over it. |
+| Choosing | The file name, which you can edit before sending, and who to send it to. |
+| Sending | Progress, speed, time left, the route in use, and **Cancel**. |
+| Receiving | Who it is from, the file name and size, the safety check, and **Accept** or **Decline**. |
+| Delivered | A postmark, and **Show file** if you received it. |
+| On hold | The date an offline file will wait until. |
+
+Closing the pill does not stop a transfer.

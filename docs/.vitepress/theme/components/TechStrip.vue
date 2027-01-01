@@ -2,115 +2,67 @@
 import { withBase } from 'vitepress';
 
 const logos = [
-  { name: 'Hack Club', href: 'https://hackclub.com', src: withBase('/logos/hackclub.svg') },
-  { name: 'Resend', href: 'https://resend.com', src: withBase('/logos/resend.svg') },
-  { name: 'Google STUN', href: 'https://webrtc.org', src: withBase('/logos/google.svg') },
-  { name: 'metered.ca', href: 'https://www.metered.ca', src: withBase('/logos/metered.png') },
-  { name: 'Neon', href: 'https://neon.tech', src: withBase('/logos/neon.svg') },
-  { name: 'Backblaze', href: 'https://www.backblaze.com', src: withBase('/logos/backblaze.svg') },
-  { name: 'Upstash', href: 'https://upstash.com', src: withBase('/logos/upstash.svg') },
-  { name: 'Render', href: 'https://render.com', src: withBase('/logos/render.svg') },
-  { name: 'GitHub Pages', href: 'https://pages.github.com', src: withBase('/logos/github.svg') },
+  ['Hack Club', 'https://hackclub.com', 'hackclub.svg'],
+  ['Resend', 'https://resend.com', 'resend.svg'],
+  ['Google STUN', 'https://webrtc.org', 'google.svg'],
+  ['Metered', 'https://www.metered.ca', 'metered.png'],
+  ['Neon', 'https://neon.tech', 'neon.svg'],
+  ['Backblaze', 'https://www.backblaze.com', 'backblaze.svg'],
+  ['Upstash', 'https://upstash.com', 'upstash.svg'],
+  ['Render', 'https://render.com', 'render.svg'],
+  ['GitHub Pages', 'https://pages.github.com', 'github.svg'],
 ];
 </script>
 
 <template>
-  <section class="tech-strip-wrap" aria-label="Technologies used">
-    <div class="tech-strip-label">Technologies used</div>
-    <div class="tech-strip">
-      <a
-        v-for="logo in logos"
-        :key="logo.name"
-        class="tech-link"
-        :href="logo.href"
-        target="_blank"
-        rel="noopener"
-        :title="logo.name"
-        :aria-label="logo.name"
-      >
-        <img :src="logo.src" :alt="logo.name" class="tech-img" loading="lazy" />
-      </a>
-    </div>
+  <section class="strip" aria-label="Services Courier runs on">
+    <p>Runs on</p>
+    <ul>
+      <li v-for="[name, href, file] in logos" :key="name">
+        <a :href="href" target="_blank" rel="noopener" :title="name"><img :src="withBase(`/logos/${file}`)" :alt="name" width="38" height="38" /></a>
+      </li>
+    </ul>
   </section>
 </template>
 
 <style scoped>
-.tech-strip-wrap {
-  max-width: 1152px;
-  margin: 12px auto 32px;
-  padding: 0 24px;
-}
-
-.tech-strip-label {
+.strip {
   text-align: center;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--courier-ink-2);
-  margin-bottom: 14px;
 }
-
-.tech-strip {
+p {
+  color: var(--c-ink-2);
+  font-size: 14px;
+}
+ul {
   display: flex;
-  flex-wrap: nowrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 24px;
-  padding: 18px 28px;
-  border-top: 1px solid var(--courier-line);
-  border-bottom: 1px solid var(--courier-line);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.tech-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.tech-link {
-  display: inline-flex;
-  align-items: center;
+  flex-wrap: wrap;
   justify-content: center;
-  flex: 0 0 auto;
-  padding: 6px;
-  border-radius: 8px;
-  transition: transform 0.2s ease;
+  gap: 12px clamp(12px, 3vw, 40px);
+  margin-top: 16px;
 }
-
-.tech-link:hover {
-  transform: translateY(-2px);
+a {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
 }
-
-.tech-img {
-  height: 30px;
-  width: 30px;
+img {
+  width: 38px;
+  height: 38px;
   object-fit: contain;
-  filter: grayscale(1) opacity(0.65);
-  transition: filter 0.2s ease;
+  filter: grayscale(1) brightness(0);
+  opacity: 0.55;
+  transition: opacity 0.2s;
 }
-
-.dark .tech-img {
-  filter: grayscale(1) invert(1) opacity(0.72);
+.dark img {
+  filter: grayscale(1) brightness(0) invert(1);
 }
-
-.tech-link:hover .tech-img {
-  filter: none;
+/* These two are solid tiles: flattening them would leave a blank square. */
+img[src*='metered'],
+img[src*='hackclub'] {
+  filter: grayscale(1);
 }
-
-.dark .tech-link:hover .tech-img {
-  filter: brightness(1.08);
-}
-
-@media (max-width: 768px) {
-  .tech-strip {
-    justify-content: flex-start;
-    padding: 14px 16px;
-    gap: 20px;
-  }
-  .tech-img {
-    height: 26px;
-    width: 26px;
-  }
+a:hover img {
+  opacity: 1;
 }
 </style>
