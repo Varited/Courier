@@ -1,6 +1,10 @@
-# Frontend & Pill UI (`src/`)
+---
+description: The React app, the pill, the Airmail theme, and how to test it in a browser.
+---
 
-The frontend is built with **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Motion** (`motion/react`), styled with **Mona Sans Variable**.
+# Frontend and pill
+
+The code in `src/` is built with **React 19**, **TypeScript**, **Tailwind CSS v4**, and **Motion** (`motion/react`), styled with **Mona Sans Variable**.
 
 ## Theme system ("Airmail")
 
@@ -22,4 +26,4 @@ Red and blue only ever appear together on the diagonal airmail envelope edge, or
 
 ## Testing in a browser
 
-Because `src/lib/platform.ts` stubs Tauri IPC when `window.__TAURI_INTERNALS__` is absent, you can develop and test the entire UI—including the floating pill and welcome tour—directly in Chrome or Firefox via `npm run dev`, and run the Vitest suite with `npm test`.
+Because `src/lib/platform.ts` stubs Tauri IPC when `window.__TAURI_INTERNALS__` is absent, you can develop and test the entire UI, including the floating pill and welcome tour, directly in Chrome or Firefox via `npm run dev`, and run the Vitest suite with `npm test`.

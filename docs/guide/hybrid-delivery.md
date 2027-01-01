@@ -1,27 +1,41 @@
-# Hybrid & Offline Delivery
+---
+title: Delivery routes
+description: How Courier chooses between direct, relay, and offline delivery.
+---
 
-Courier picks the fastest available route for each transfer automatically.
+# Delivery routes
 
-## 1. Direct (WebRTC)
+There are three ways a file can travel. Courier picks one, and shows you which.
 
-When both people are online, the server introduces their devices over WebSockets. They exchange ICE candidates and open a direct WebRTC DataChannel.
+<RouteExplorer />
 
-- File chunks go straight from sender to receiver.
-- The server does not handle file bytes.
+## Compare them
 
-## 2. Relay (TURN)
+| | Direct | Relay | Offline |
+|---|---|---|---|
+| **Used when** | You are both online | The direct path is blocked | They have no device online |
+| **File passes through** | Nothing in between | A TURN relay | Temporary storage |
+| **Encryption** | WebRTC (DTLS) | WebRTC (DTLS) | AES-256-GCM, on your device |
+| **Size limit** | None set by Courier | None set by Courier | 1 GB by default |
 
-If a firewall or symmetric NAT blocks a direct connection, Courier automatically retries through an encrypted TURN relay. Transfers stay end-to-end encrypted.
+## How the choice is made
 
-## 3. Offline delivery (7-day hold)
+<div class="steps">
 
-If the recipient has no device online:
+1. Every transfer starts as **direct**. The server passes connection details between the two devices.
+2. If nothing connects within 12 seconds, Courier starts over once and forces the **relay**.
+3. If the server reports that the person is **offline**, the same transfer goes through storage instead.
 
-1. Your device fetches the recipient's registered device public keys.
-2. It encrypts the file locally and seals the file key for each of their devices.
-3. The encrypted payload is uploaded to temporary S3-compatible storage.
-4. When the recipient comes online, they get a request and can accept or decline.
+</div>
 
-::: warning Temporary storage
-Offline files expire after **7 days** and are deleted automatically if not collected or if declined.
+The label you see is the path the data really takes. If the network quietly chooses a relay, the label says **Relay**.
+
+## What happens to an offline file
+
+Your device encrypts the file with a new key, then locks that key separately for each of the recipient's devices. Only the encrypted result is uploaded.
+
+When they are back online, they get the request as usual. The stored copy is deleted once they collect it, decline it, or 7 days pass. You can also take it back before then.
+
+::: warning Not a backup
+Storage is only a stop along the way. Keep your own copy of anything you send.
 :::

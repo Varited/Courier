@@ -1,25 +1,30 @@
-# Accounts & Connections
+---
+description: Manage your devices, add people by username, and remove or block them.
+---
 
-## Accounts and devices
+# Accounts and connections
 
-Your connections belong to your account, so they appear on every device you sign in to.
+Your account holds your connections. Sign in anywhere and they are there.
 
-- **Email is private:** Used only for sign-in and verification, never shown to other users.
-- **Device list:** Each sign-in registers a device name (e.g. `MacBook Pro`, `Windows Desktop`).
-- **Revoking a device:** Open **Settings → Signed-in devices** and click **Sign out device** to invalidate its session and key access immediately.
+## Your devices
 
-## Exact-username lookup
+Each sign-in adds a device to your account. A session lasts 7 days, then you sign in again.
 
-Courier has no public user directory. To add someone, you need their exact username.
+To sign one out, open **Settings → Signed-in devices** and choose **Sign out device**. It loses access at once, and it can no longer open files that were waiting for it.
 
-- **Incoming requests:** Appear at the top of **Connections** with **Accept** and **Decline** actions.
-- **Online status:** A green dot shows when a connection has Courier open on at least one device.
+## Add a person
 
-## Removing and blocking
+Courier has no public directory and no partial search. You need the exact username.
 
-- **Remove:** Removes the connection for both people. You can re-add each other later.
-- **Block:** Dissolves the connection and prevents that account from looking up your username, sending requests, or sending files.
+Requests you receive appear in **Connections**, where you can accept or decline. A green dot means that person has Courier open on at least one device.
 
-::: info Server-side enforcement
-Blocks and connection checks are enforced on the server before any transfer request or WebRTC signal is forwarded.
-:::
+## Remove or block
+
+| | Remove | Block |
+|---|---|---|
+| Ends the connection for both of you | Yes | Yes |
+| They can look you up again | Yes | No |
+| They can send a new request | Yes | No |
+| They can send you files | No | No |
+
+Someone you block sees the same result as for a username that does not exist. The server enforces this, so a modified app cannot get around it.

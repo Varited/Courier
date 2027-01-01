@@ -1,6 +1,10 @@
-# Architecture Overview
+---
+description: The four layers of Courier, how they talk, and how to run each one.
+---
 
-Courier is organized into four cleanly separated layers so desktop, UI, backend, and transfer logic can be developed and tested independently.
+# Architecture
+
+Four layers with fixed boundaries, so each one can be built and tested without the others.
 
 ## Repository layout
 
@@ -13,14 +17,19 @@ Courier is organized into four cleanly separated layers so desktop, UI, backend,
 
 ## How the pieces talk
 
-1. **Desktop Shell ↔ Frontend (`src-tauri/` ↔ `src/`):**
-   Components never call `@tauri-apps/api` directly. Everything goes through `src/lib/platform.ts`, which delegates to Tauri IPC in desktop builds and provides a clean browser fallback so you can run and test the entire UI in a normal browser tab (`npm run dev`).
-2. **Frontend ↔ Backend (`src/` ↔ `server/`):**
-   REST calls under `/api/v1` handle accounts, devices, connections, ICE server credentials, and offline upload/download coordination. A persistent WebSocket at `/ws` carries `presence:update`, `transfer:request`, `transfer:response`, `rtc:signal`, and `transfer:status`.
-3. **Device ↔ Device:**
-   Once WebSocket signaling exchanges SDP offers/answers and ICE candidates, file chunks flow directly over a WebRTC DataChannel (or TURN relay if NAT traversal requires it).
+### Shell and frontend
 
-## Running & testing locally
+Components never call `@tauri-apps/api` directly. Everything goes through `src/lib/platform.ts`, which delegates to Tauri IPC in desktop builds and falls back to browser behavior everywhere else. That is why the whole UI runs in a normal tab with `npm run dev`.
+
+### Frontend and server
+
+REST calls under `/api/v1` handle accounts, devices, connections, ICE server credentials, and offline upload/download coordination. A persistent WebSocket at `/ws` carries `presence:update`, `presence:location`, `transfer:request`, `transfer:response`, `rtc:signal`, and `transfer:status`.
+
+### Device and device
+
+Once WebSocket signaling exchanges SDP offers/answers and ICE candidates, file chunks flow directly over a WebRTC DataChannel (or TURN relay if NAT traversal requires it).
+
+## Run and test it
 
 ### Frontend (`src/`)
 ```bash
@@ -34,9 +43,11 @@ npm run build    # Type-check and build production bundle
 ```bash
 npm run tauri:dev
 ```
-*(On Windows, Rust/Tauri builds require MSVC `link.exe` from Visual Studio C++ Build Tools.)*
+::: info On Windows
+Rust and Tauri builds need MSVC `link.exe`, from the Visual Studio C++ Build Tools.
+:::
 
-### Backend (`server/`) & Transfer crate (`transfer/`)
+### Server (`server/`) and transfer crate (`transfer/`)
 ```bash
 # Start local Postgres, Redis, and MinIO
 docker compose up -d
@@ -45,3 +56,5 @@ docker compose up -d
 cargo test -p courier-server
 cargo test -p courier-transfer
 ```
+
+To run the server itself, see [self-hosting](/dev/self-hosting).

@@ -1,10 +1,14 @@
-# Shared Contracts
+---
+description: Tauri commands, shell events, and the transfer state machine.
+---
 
-All cross-module boundaries are locked in [`docs/contracts.md`](https://github.com/Varited/Courier/blob/main/docs/contracts.md). Update the contract before changing any interface across layers.
+# Contracts
 
-## 1. Tauri IPC Contract (`src-tauri/` ↔ `src/`)
+The commands, events, and states every layer agrees on. The locked version is [`docs/contracts.md`](https://github.com/Varited/Courier/blob/main/docs/contracts.md). Update it before you change an interface.
 
-Key commands exposed to `src/lib/platform.ts`:
+## Tauri commands
+
+The main commands available to `src/lib/platform.ts`:
 
 | Command | Purpose |
 |---|---|
@@ -16,40 +20,26 @@ Key commands exposed to `src/lib/platform.ts`:
 | `check_for_update`, `install_update` | Checks GitHub Releases for newer SemVer tags, verifies SHA-256, and updates in place. |
 
 ### Shell events
-- `shell:changed` — Emitted when the pill moves or displays change (`ShellInfo`).
-- `main:shown` — Sent to the main window right before it appears.
-- `welcome:closed` — Emitted when the welcome tour closes.
-- `courier:sync` — Syncs session and theme state between `pill` and `main` windows.
-- `update:progress` — `{ downloaded, total }` while `install_update` downloads a release.
+- `shell:changed`: Emitted when the pill moves or displays change (`ShellInfo`).
+- `main:shown`: Sent to the main window right before it appears.
+- `welcome:closed`: Emitted when the welcome tour closes.
+- `courier:sync`: Syncs session and theme state between `pill` and `main` windows.
+- `update:progress`: `{ downloaded, total }` while `install_update` downloads a release.
 
-## 2. REST API (`/api/v1`)
+## REST and WebSocket
 
-| Area | Endpoints |
+These have their own page: the [API reference](/dev/api).
+
+## Transfer states
+
+Every transfer is in exactly one of these states.
+
+<StateMachine />
+
+| From | To |
 |---|---|
-| **Health** | `GET /health` |
-| **Auth & Devices** | `POST /auth/register`, `POST /auth/verify`, `POST /auth/login`, `POST /auth/logout`, `GET /devices`, `DELETE /devices/:id` |
-| **Connections** | `GET /users/lookup?username=<exact>`, `GET /connections`, `POST /connections/request`, `POST /connections/:id/respond`, `POST /connections/:id/block`, `DELETE /connections/:id` |
-| **WebRTC & Keys** | `GET /rtc/ice-servers`, `PUT /device-keys`, `GET /users/:id/device-keys` |
-| **Offline Vault** | `POST /offline`, `POST /offline/:id/complete`, `GET /offline/:id` |
-| **History** | `GET /transfers`, `GET /transfers/:id` |
+| `pending` | `accepted`, `declined`, `expired`, `cancelled`, `failed` |
+| `accepted` | `transferring`, `cancelled`, `failed` |
+| `transferring` | `completed`, `cancelled`, `failed` |
 
-## 3. WebSocket Events (`/ws`)
-
-Authenticate with `Authorization: Bearer <jwt>` or `?token=<jwt>`:
-
-- `presence:update` → `{ user_id, online }`
-- `transfer:request` → `{ transfer_id, from_user, to_user?, file_name, file_size, route, mime_type?, checksum_sha256? }`
-- `transfer:response` → `{ transfer_id, accepted, reason? }`
-- `rtc:signal` → `{ transfer_id, from_user, to_user?, payload }` (`payload.attempt` is absent on try 1 and `2` on relay retry)
-- `transfer:status` → `{ transfer_id, state, bytes_transferred, total_bytes?, error?, reason?, route? }`
-
-## 4. Transfer State Machine
-
-Every transfer moves through one of these canonical states:
-
-```
-pending ─▶ accepted ─▶ transferring ─▶ completed
-   │          │              │
-   ├─▶ declined              ├─▶ cancelled
-   ├─▶ expired               └─▶ failed
-```
+The rest are final.
